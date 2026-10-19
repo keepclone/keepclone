@@ -10,7 +10,8 @@ lib/main.dart          builds the log on the phone, opens the core's
 lib/start_screen.dart  what the route draws before there is a phase:
                        the start running, a stopped start's sentence,
                        and the start over question
-lib/app_theme.dart     the app's light and dark, decided in one place
+lib/app_theme.dart     the app's light and dark, built once from the
+                       core's theme(), and the note palette they carry
 lib/app_logging.dart   the root logger's level and the one listener
                        every Logger writes through, to logcat and to
                        the log on the phone

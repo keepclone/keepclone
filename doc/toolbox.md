@@ -204,6 +204,14 @@ in a screen test that drew the old one. A walk is written by hand and
 filled in from this line's failure, which prints what the core answered
 for each step that claims otherwise.
 
+Two more files hold the note colours. `core/crates/keepclone-core/
+vectors/note_colours.json` is what Flutter 3.41's colour arithmetic
+paints for 1 023 colours in both brightnesses; `colour.rs` is held
+equal to it, and nothing regenerates it. `fixtures/theme.json` is what
+`theme()` answers, and `mobile/test/support/theme_fixture.dart` draws
+the shell's widget tests under it; when a theme value changes, this
+line fails and prints the new file whole, to be pasted over it.
+
 A test that needs a database file gets one under the temporary
 directory (`TMPDIR`, `/tmp` by default), named by its suite's prefix,
 the process id and a counter — `keepclone-core-…`, `keepclone-sync-…`,

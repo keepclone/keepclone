@@ -231,8 +231,9 @@ the address unticks it, so a yes given for one address never carries
 over to another; nothing is written to the keystore or to settings.
 
 The struck padlock (`Icons.no_encryption_outlined`) is in the scheme's
-`error` colour. The scheme has no warning role, and its `tertiary`,
-seeded from amber, is a green that reads as safe.
+`error` colour. The scheme has no warning role, and its `tertiary`, a
+fixed value the core holds (the amber scheme's, `colour.rs`), is a
+green that reads as safe.
 
 The field's hint is `https://notes.example.com`: an `http://` example
 would be the one address that always asks.

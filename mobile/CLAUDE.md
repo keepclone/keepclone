@@ -184,9 +184,12 @@ in the root `CLAUDE.md`. Dart specifics:
 
 ## Theming
 
-Material 3, seeded, with both brightnesses derived from one seed colour
-in `lib/app_theme.dart`, the only place the app's light and dark are
-decided; a note's own colours are `lib/notes/colour/note_palette.dart`'s.
+Material 3, with both brightnesses' colours fixed in the core and read
+from its `theme()` before the first frame; `lib/app_theme.dart` builds
+the `ThemeData` from them, role for role, and derives none. What a
+note's colour paints is the core's answer too, painted by
+`lib/notes/colour/note_palette.dart`; no file here parses a hex or holds
+a colour rule (P001, ADR-0033).
 `themeMode` follows the choice the settings screen stores for this
 device — system, light or dark — read before the first frame
 (`doc/architecture/settings.md`). **Take colours from the scheme**

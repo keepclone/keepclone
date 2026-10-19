@@ -110,8 +110,9 @@ class SyncStatusAction extends StatelessWidget {
 
   /// Three tokens from the scheme, in both brightnesses. A hardcoded
   /// `Color` here is a bug in one of them, and Material 3 has no warning
-  /// role — `tertiary` is this app's, chosen because the seed is amber
-  /// and `primary` is therefore already the colour a warning would want.
+  /// role — `tertiary` is this app's, chosen because the scheme the core
+  /// holds is amber's and `primary` is therefore already the colour a
+  /// warning would want.
   Color _colourFor(BuildContext context, Status? status) {
     final colours = Theme.of(context).colorScheme;
     if (status == null) return colours.onSurfaceVariant;

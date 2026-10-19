@@ -32,9 +32,12 @@ lib/core/secure_store_adapter.dart  the keystore behind the core's one
 lib/core/core_log_lines.dart      the core's log lines, written through
                                   Logger('core') at the level it gave
 test/support/                     the shared fake, the harness, the
-                                  fake that holds its answers, and the
+                                  fake that holds its answers, the
                                   golden path's walks read from the
-                                  core's own fixtures
+                                  core's own fixtures, and the app's
+                                  colours read from its theme fixture
+                                  (theme_fixture.dart), which the
+                                  harness draws under
 test/core/                        what this slice claims, with no core
                                   library present
 tool/measure/                     the same seam against the real one:
@@ -209,6 +212,13 @@ would stop the editor before it sent the keystroke. The shared fake
 knows no marker, no title limit and no fold: it answers what the test
 wrote into `returnRemoves` and `titleInsertions`, 0 for any other line
 and any other insert as asked.
+
+**The app's colours are not on the client.** `CoreBindings.theme()`
+answers them from the library, pure, with no started core, and `main`
+reads it once beside the theme mode, before `runApp`, to build the two
+`ThemeData` (`lib/app_theme.dart`). A widget test draws under the same
+colours from `fixtures/theme.json`, which the core's own test holds
+equal to `theme()`, as the walks are held to the session.
 
 **Starting over is not a member, and not a command.** It runs where no
 session exists — after a start that could not open the notes — so there

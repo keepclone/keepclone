@@ -5,7 +5,7 @@ title: The client is one core and a shell per platform; only pixels and input ar
 area: client
 status: accepted
 decided: 2026-09-16
-revised: [2026-09-20]
+revised: [2026-09-20, 2026-10-19]
 rationale:
   - id: r1
     kind: logical
@@ -30,11 +30,14 @@ rationale:
       Where a piece of logic sits is decided by one test: would it be
       the same on every platform? If so it is the core's: every rule
       about notes, sync and keys, what a view holds and in what order,
-      and the commands a screen accepts. What differs per platform is a
-      shell's: layout, gestures, theming, the editor's input layer,
-      platform pickers, and a screen's own view state — what is
-      selected, which sheet is open, where the focus is — held in the
-      platform's own state library. What a shell never holds is a rule.
+      the commands a screen accepts, and the theme's colours with the
+      rules over them, such as what a note's colour paints. What
+      differs per platform is a shell's: layout, gestures, the theme's
+      tooling and the platform's inputs to it (which brightness shows),
+      spacing and type, the editor's input layer, platform pickers, and
+      a screen's own view state — what is selected, which sheet is
+      open, where the focus is — held in the platform's own state
+      library. What a shell never holds is a rule.
 alternatives:
   - name: One specification, two or more clients kept in step by conformance tests
     rejected_because: >-
@@ -97,3 +100,13 @@ names the three kinds of state and which of them a shell keeps.
   narrower test left a screen's own view state unplaced, and read
   strictly it put a second state container library into the core;
   ADR-0038's revision of the same day draws the line in full.
+- **2026-10-19** — r3 names the theme's colours, and the rules over
+  them, as the core's, and leaves the shell the theme's tooling (a
+  Flutter `ThemeData`, a page's CSS variables) and the platform's
+  inputs to it. Read by the same test: Keep's note palette, the shade
+  an imported colour is moved to and the ink they are measured
+  against are the same on Android and on the web, and a second copy
+  would paint differently the day one changed (RFC025, answered e;
+  ADR-0033 says where a note's colour is read). Spacing and type stay
+  a shell's: fonts, text scale and touch targets differ per platform
+  (ADR-0031).

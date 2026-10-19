@@ -570,6 +570,20 @@ well. `keepclone_core::removed_by_return` and
 `keepclone_core::title_insertion` are native-only until then, like the
 rest of the document crate's reach.
 
+**`theme()` is pure and asynchronous.** It answers the app's colours —
+the two schemes and the note palette — from constants, with no started
+core, and a shell reads it once before its first frame, as it reads
+`version()`; nothing asks it within a frame, so it keeps the
+generator's default. `keepclone_core::theme` has no `cfg`, so the wasm
+lint line compiles it; `keepclone-wasm` exports it with the browser
+shell (F099), which needs it in the page before its first frame too.
+What a note's colour paints needs no call there: every card and note a
+worker answers carries its fills (`application-api.md`, "What a shell
+paints for a note's colour"). One caution for that shell: the readable
+search compares contrast with `f64::powf`, which on `wasm32` is not the
+platform's `libm`, so a colour at the exact edge of 4.5:1 could land a
+search step apart from the phone's.
+
 ## The actor thread owns the runtime, and the session never leaves it
 
 ```yaml

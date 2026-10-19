@@ -124,15 +124,17 @@ trap:
   binds:
     - mobile/lib/app_theme.dart
     - mobile/lib/notes/list/widgets/note_card.dart
+    - core/crates/keepclone-core/src/colour.rs
 ```
 
-`lib/app_theme.dart` is the one place the app's light and dark are
-decided, both from the amber seed. The dark ground is the seed's own
+The app's light and dark are fixed values in the core
+(`core/crates/keepclone-core/src/colour.rs`, read through `theme()`), the
+amber scheme written out role for role; `lib/app_theme.dart` builds the
+two `ThemeData` from them. The dark ground is the amber scheme's own
 dark (`surface #17130B`), which the old client shipped; Keep's neutral
 `#202124` was the alternative, rejected from a rendering because the
 Default and Chalk notes melt into it. The note colours' own darks are
-`lib/notes/colour/note_palette.dart`'s and do not change with the
-ground.
+Keep's table, beside it in the core, and do not change with the ground.
 
 An uncoloured note's card is `surfaceContainerLow`, one tonal step
 above `surface`, which is too small a step to see in dark. `NoteCard`
@@ -145,12 +147,12 @@ is the copy in the hand during a drag in the manual order
 (`notes-list.md`). The stroke is inside the card's shape and elevation
 is paint, so neither changes a height the packing predicted.
 
-The ground and the hairlines are named constants: `AppTheme.darkGround`
-and `AppTheme.darkHairline`, laid over the seed's dark scheme as
-`surface` and `outlineVariant`, and `AppTheme.lightHairline`, laid over
-the light one as `outlineVariant`. Each equals what the seed derives,
-and changing one is one line; a different light line also moves the
-markup toolbar's group divider, which reads `outlineVariant` too.
+The ground and the hairlines are the core's dark `surface` and the two
+schemes' `outline_variant`, each the amber scheme's own value with the
+reason for it written beside it in `colour.rs`. Changing one is one line
+there and the theme fixture (`fixtures/theme.json`) with it; a
+different light line also moves the markup toolbar's group divider,
+which reads `outlineVariant` too.
 
 ## The kit row stands until the core says saved
 

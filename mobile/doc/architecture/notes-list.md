@@ -426,8 +426,8 @@ A note that holds something the collage does not draw — a voice memo,
 any file that is not a picture — shows one play mark in its label
 strip. On Default it is the scheme's grey pair: a
 `surfaceContainerHighest` circle with an `onSurfaceVariant` glyph. On
-a coloured note it wears the note's control surface,
-`NotePalette.controlSurfaceOf` the card's fill, with an `onSurface`
+a coloured note it wears the note's control surface, the control fill
+the core hands with the card's colour, with an `onSurface`
 glyph, which is what a picture tile not drawn yet wears above it.
 
 A grey of the scheme's own would be a disc set into the colour. Keep

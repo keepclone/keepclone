@@ -177,9 +177,9 @@ trap below), so a picture stored since is drawn before Delete can be
 reached.
 
 **A tile that is not a picture yet wears the note's rung.** On a
-coloured note the box is `NotePalette.controlSurfaceOf(fill)`, the one
-step ADR-0033 leaves over a coloured note, and the broken glyph is
-`onSurface`, the pair the palette's contrast test holds at 4.5:1 for
+coloured note the box is the note's control fill, as the core hands it,
+the one step ADR-0033 leaves over a coloured note, and the broken glyph
+is `onSurface`, the pair the core's contrast test holds at 4.5:1 for
 every swatch in both brightnesses (`onSurfaceVariant` there falls to
 about 3.4:1, Fog in dark). On Default the box is the scheme's
 `surfaceContainerHighest` and the glyph `onSurfaceVariant`. A grey

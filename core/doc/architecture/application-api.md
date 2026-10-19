@@ -41,7 +41,9 @@ every command:          asynchronous — the shell never blocks on the core.
                         what a return removes and what a title insert
                         writes, are pure and read no account
                         (bindings.md, "A call is synchronous only
-                        because it is pure")
+                        because it is pure"). theme(), the app's colours,
+                        is pure too and asynchronous, read once before
+                        the first frame
 a refusal:              a typed variant of the reply, never a string with
                         a message in it
 every count and offset: u32 or i64. A usize crosses frb as a BigInt, so
@@ -441,7 +443,9 @@ is the split, and this is the core's half of it. The phone's
 and the collage's plan, and `masonry_layout.dart` packs on those
 predictions — so the card has to carry enough for that prediction,
 or the shell starts parsing a body again. Nothing here is a pixel: what
-each shell does with these fields is its own.
+each shell does with these fields is its own. The one colour on it,
+the note's, is a fill to paint and not a measure ("What a shell paints
+for a note's colour" below).
 
 ```yaml
 id:              what a tap opens, and what an event names
@@ -463,9 +467,9 @@ pinned:          the list draws Pinned and Others as two sections
 archived:        what a label view's batch bar offers: that view holds
                  live and archived notes, and a press archives the one
                  and unarchives the other
-colour:          the card's surface as the note carries it, verbatim
-                 (ADR-0033); a value a shell cannot read renders
-                 uncoloured
+colour:          what the note's stored colour paints, as NoteColour,
+                 in both brightnesses; None is Default (ADR-0033). Not
+                 a term in the height (ADR-0031)
 labels:          the names, not a count — a chip is measured by its
                  name's width. Already resolved through the alias chain
                  and ordered by the same fold the title sort uses
@@ -529,6 +533,42 @@ draws.** A list card holds ten lines and three per checklist item and
 shows the extras; a trash card holds three lines and one per item and
 shows none, mirroring `NoteCardGeometry.previewBounds` and
 `TrashedNoteCard.previewBounds`.
+
+### What a shell paints for a note's colour
+
+A note stores its colour as text, verbatim (ADR-0033). The card and the
+note answer what that text paints, worked out in `src/colour.rs`, so
+every shell paints the same and none parses a hex:
+
+```yaml
+None:                      Default; the scheme's own surface and controls
+Swatch { index, light, dark }:  one of Keep's eleven, matched without
+                           regard to case; index is its place in
+                           theme().palette
+Shade { light, dark }:     any other #RRGGBB, moved in lightness until the
+                           ink on a control over it reads
+Unreadable:                any other text; painted as Default, the text
+                           kept as it is
+Fill { surface, control }: 0xRRGGBB each; control is the surface stepped
+                           0.07 toward on_surface, rounded to 8 bits
+```
+
+Both brightnesses travel because which one shows is the shell's: the
+person's theme mode or the system's, and a flip must not wait on a
+read. The ink on every fill is the scheme's `on_surface`, at 4.5:1 or
+more, with one edge `NoteColour`'s doc names: a control over an
+imported colour is held to 4.5:1 before it is rounded.
+
+`keepclone_core::theme()` answers the rest: the two schemes, every
+Material 3 role at a fixed value (a shell builds its theme from them
+and derives none), and the palette the colour sheet offers, each swatch
+with its name, its stored value and its fills. It is pure and cannot
+fail. Spacing and type stay in each shell (ADR-0031).
+
+**The fills are computed on every answer, with no cache.** A swatch is
+a table lookup; the readable search for an imported colour costs about
+a microsecond for both brightnesses, measured on the host, and a view
+answer already re-projects only the notes that changed.
 
 ## Filters and orders
 

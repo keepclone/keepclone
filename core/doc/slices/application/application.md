@@ -22,6 +22,10 @@ src/server_address.rs  the verdict on a typed server address, read
                  with the parser reqwest sends with, and the rule it
                  decides: a credential goes to an address that is not
                  https:// only with the person's confirmation
+src/colour.rs    what a note's stored colour paints (Keep's eleven, the
+                 readable shade of any other hex, the control step) and
+                 the fixed theme colours; theme() and note_colour(),
+                 free of any cfg (ADR-0033)
 src/account.rs   Account<H, C> (native only): open over the ports, the
                  settings record, bootstrap, a pass, the exit flush,
                  status; PassOutcome, AccountStatus, AccountError — the

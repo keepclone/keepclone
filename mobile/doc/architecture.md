@@ -53,7 +53,8 @@ lib/app_logging.dart           the one root listener: logcat and the
                                log on the phone, each at its level
 lib/start_screen.dart          before there is a phase: the start
                                running, or why it stopped
-lib/app_theme.dart             the app's light and dark, in one place
+lib/app_theme.dart             the app's light and dark, built from the
+                               core's colours
 
 lib/core/                      the seam, and the only way to the core
   core_bindings.dart           the ONE file naming package:keepclone_core

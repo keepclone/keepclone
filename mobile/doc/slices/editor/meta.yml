@@ -26,8 +26,9 @@ may_depend_on:
       - mobile/lib/notes/colour/note_palette.dart
       - mobile/lib/notes/colour/note_colour_sheet.dart
     why: >
-      The open note is drawn on its colour as the palette paints it,
-      its controls wear the palette's one rung over that colour, and
+      The open note is drawn on the fill the core answered for its
+      colour, picked by the palette for the brightness the app is in,
+      its controls wear the control fill the core answered with it, and
       the strip's `Colour` opens the batch bar's sheet over the one
       note. The editor sends the pick as the note's own `SetColour`
       and paints what the core reads back; `colour` reaches nothing

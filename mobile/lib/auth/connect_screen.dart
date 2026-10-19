@@ -611,8 +611,8 @@ class _PlainHttpWarning extends StatelessWidget {
 /// (i) after.
 ///
 /// The padlock is in the scheme's `error` colour: the scheme has no
-/// warning role, and its `tertiary`, seeded from amber, is a green that
-/// reads as safe.
+/// warning role, and its `tertiary`, the core's fixed amber-scheme
+/// value, is a green that reads as safe.
 class _PlainHttpWords extends StatelessWidget {
   const _PlainHttpWords({required this.onExplain});
 

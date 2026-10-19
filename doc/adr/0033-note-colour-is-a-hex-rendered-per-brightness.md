@@ -6,7 +6,7 @@ area: system
 status: accepted
 built: full
 decided: 2026-08-19
-revised: [2026-10-18]
+revised: [2026-10-18, 2026-10-19]
 rationale:
   - id: r1
     kind: logical
@@ -30,7 +30,7 @@ rationale:
       ships render from a light/dark pair table rather than from a formula.
       One record per swatch carrying both, because two parallel lists is the
       drift a table like this dies of.
-    evidence: ../../mobile/lib/notes/colour/note_palette.dart
+    evidence: ../../core/crates/keepclone-core/src/colour.rs
   - id: r4
     kind: preference
     claim: >-
@@ -80,7 +80,7 @@ rationale:
       yellows of about 55 to 75 degrees, which move down by at most 0.015;
       in light, pure blue as sent reads at 2.00:1 for text and 1.84:1 on a
       control, and rises to a lightness of about 0.74.
-    evidence: ../../mobile/test/notes/colour/note_palette_contrast_test.dart
+    evidence: ../../core/crates/keepclone-core/src/colour.rs
   - id: r10
     kind: preference
     claim: >-
@@ -162,6 +162,7 @@ depends_on: [ADR-0026]
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0033
 binds:
+  - core/crates/keepclone-core/src/colour.rs
   - mobile/lib/notes/**
   - mobile/doc/architecture/notes-list.md
   - mobile/doc/architecture/editor.md
@@ -204,8 +205,8 @@ depending on where it was last touched.
 Keep's dark values are not a function of its light ones. Sand is `#FFF8B8`,
 a yellow at hue 54; its dark is `#7C4A03`, a brown at hue 35. Keep shifts
 hue as well as lightness, and no formula recovers that — so the colours this
-app ships carry both values, one record per swatch, in
-`mobile/lib/notes/colour/note_palette.dart`. One record and not two lists:
+app ships carry both values, one record per swatch, in the core's
+`core/crates/keepclone-core/src/colour.rs`. One record and not two lists:
 eleven lights in one list and eleven darks in another is a table that dies of
 a reorder nobody notices, and the symptom is a swatch rendering another
 swatch's dark.
@@ -237,10 +238,9 @@ band as a pastel one. Every hue reads at 0.20 but the yellows of about 55 to
 the lightness moves away from the ink — up in light, down in dark — and at
 1 or 0 every colour reads. The search checks the colour as it will be
 painted, eight bits a channel, so what it returns reads by construction.
-`test/notes/colour/note_palette_contrast_test.dart` holds both pairs at every
-hue, saturated and half saturated, from dark sources to pale, in both
-brightnesses, and that a moved colour stops within 0.01 of where it starts
-to read.
+The tests in `colour.rs` hold both pairs at every hue, saturated and half
+saturated, from dark sources to pale, in both brightnesses, and that a
+moved colour stops within 0.01 of where it starts to read.
 
 What moves is only what a device paints. The record keeps the hex that was
 sent, and it is still the light value: for the eleven that is also what light
@@ -254,6 +254,23 @@ The resolution is four steps, and the order is the whole rule:
 | one of the eleven, in any case | its light or its dark, from the table |
 | any other `#RRGGBB` | its own hue and saturation, at the lightness nearest its start at which it reads: itself in light when it already does, 0.20 in dark unless it is a yellow |
 | anything else | nothing |
+
+## The core reads it, and a shell paints what it is handed
+
+The rule above is the same on every platform, so it is the core's
+([P001](../principles/P001-one-core-and-a-shell-per-platform.md) r3), and
+so are the fixed theme colours it measures against. The core reads the
+stored text once per card and per note and hands a shell what it paints:
+`NoteColour`, a swatch by its place in the palette, a shade, or
+unreadable, each painted one carrying its fill and its control's fill in
+both brightnesses. `None` is Default. A shell picks the brightness it is
+drawing and parses no hex; which brightness shows is the platform's
+input, and a flip must not wait on the core. The palette the sheet offers,
+with each swatch's name and stored value, comes from the same place.
+
+`NoteColour` is what a read answers, not what is stored, which is why the
+alternative of a parsed value at the data boundary stays rejected: the
+record keeps the raw string, and the core reads it afresh each time.
 
 ## An unreadable value costs the note its colour and nothing else
 
@@ -362,3 +379,10 @@ needed one.
   added), below 4.5:1 on some colours. The maintainer chose it in `RFC027`
   from renderings of the three options; the other two are now under
   `alternatives`.
+- **2026-10-19** — Where the colour is read: in the core, which holds the
+  table, the rule, the control step and the theme colours, and hands a
+  shell the fills to paint (RFC025, answered e; P001 r3 revised the same
+  day). The evidence paths of r3 and r9 and the table's path move with
+  it. No preference claim changes, and nothing painted changes but the
+  rim of a round control, whose anti-aliased edge now blends from the
+  8-bit control instead of the unrounded one, by one level of 255.
