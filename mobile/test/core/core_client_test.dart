@@ -262,13 +262,15 @@ void main() {
 
   group('starting over', () {
     test('the database is replaced before a core is started, at the same '
-        'path and over the same store', () async {
+        'path, with the same mover and over the same store', () async {
       final bindings = _RecordingBindings(answering: (_) => Completer<Reply>());
       final store = _NoStore();
+      const mover = UploadMover.shell(directory: '/no-backup/outgoing');
 
       await BridgeCoreClient.startingOver(
         bindings: bindings,
         databasePath: 'the-notes.sqlite',
+        mover: mover,
         store: store,
       );
 
@@ -276,6 +278,7 @@ void main() {
         bindings.calls,
       ).deepEquals(['startOver the-notes.sqlite', 'start the-notes.sqlite']);
       check(bindings.stores).deepEquals([store.read, store.read]);
+      check(bindings.movers).deepEquals([mover]);
     });
 
     test('a refused removal is thrown and no core is started', () async {
@@ -291,6 +294,7 @@ void main() {
       final starting = BridgeCoreClient.startingOver(
         bindings: bindings,
         databasePath: 'the-notes.sqlite',
+        mover: const UploadMover.core(),
         store: _NoStore(),
       );
 
@@ -728,15 +732,20 @@ final class _RecordingBindings implements CoreBindings {
   /// The store's read function each of those was handed.
   final List<Object> stores = [];
 
+  /// The mover each `start` was handed.
+  final List<UploadMover> movers = [];
+
   @override
   Future<Stream<CoreEvent>> start({
     required String databasePath,
+    required UploadMover mover,
     required Future<StoreEntry> Function(String name) read,
     required Future<StoreWrite> Function(String name, String value) write,
     required Future<StoreWrite> Function(String name) remove,
   }) {
     calls.add('start $databasePath');
     stores.add(read);
+    movers.add(mover);
     return starting();
   }
 
@@ -782,6 +791,7 @@ Future<void> _replacedQuietly() => Future.value();
 BridgeCoreClient _starting(CoreBindings bindings) => BridgeCoreClient.starting(
   bindings: bindings,
   databasePath: 'unused',
+  mover: const UploadMover.core(),
   store: _NoStore(),
 );
 
@@ -835,6 +845,7 @@ final class _HeldBindings implements CoreBindings {
   @override
   Future<Stream<CoreEvent>> start({
     required String databasePath,
+    required UploadMover mover,
     required Future<StoreEntry> Function(String name) read,
     required Future<StoreWrite> Function(String name, String value) write,
     required Future<StoreWrite> Function(String name) remove,

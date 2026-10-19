@@ -59,14 +59,21 @@ may_depend_on:
   - slice: sync
     via:
       - mobile/lib/sync/sync_running.dart
+      - mobile/lib/sync/picture_uploads.dart
+      - mobile/lib/sync/picture_upload_channel.dart
     why: >
       The open phase runs sync over the whole of it: the timer the
       core's schedule asks for, the lifecycle events the core is owed,
       and the one presence every surface under it reads. It is wrapped
       here and not inside the list because it has to keep running while
       the editor or the account is pushed over the list, and to stop
-      when the phase leaves `open`. The port is that one widget and
-      nothing under it.
+      when the phase leaves `open`. The picture uploads' relay is built
+      here, one per core client and before the first start, because it
+      has to outlive the open phase: a sign-out's cancel comes in the
+      command that ends it. It goes over the platform's channel, which
+      also names the directory the core is started with, and the route
+      tells it at each move into open. The ports are that widget, the
+      relay and the channel, and nothing under them.
   - slice: core
     via:
       - mobile/lib/core/**

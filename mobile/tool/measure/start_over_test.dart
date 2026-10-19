@@ -54,6 +54,7 @@ void main() {
     final refused = BridgeCoreClient.starting(
       bindings: const GeneratedCoreBindings(),
       databasePath: path,
+      mover: const UploadMover.core(),
       store: store,
     );
     await check(refused.startSession()).throws<CoreUnavailable>(
@@ -65,6 +66,7 @@ void main() {
     final next = await BridgeCoreClient.startingOver(
       bindings: const GeneratedCoreBindings(),
       databasePath: path,
+      mover: const UploadMover.core(),
       store: store,
     );
     await next.startSession();

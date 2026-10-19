@@ -24,15 +24,31 @@ class MainActivity : FlutterActivity() {
         Log.i(TAG, "rustls verifier init=$verifier")
     }
 
+    /** This engine's end of the picture uploads, let go with it. */
+    private var pictureUploads: PictureUploadChannel? = null
+
     /**
-     * The app's own channels: the clipboard copy that marks a secret, and
-     * the share sheet the log leaves the phone through.
+     * The app's own channels: the clipboard copy that marks a secret,
+     * the share sheet the log leaves the phone through, and the picture
+     * uploads the platform carries after the person leaves the app.
      */
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         SensitiveClipboard.register(messenger, applicationContext)
         LogShare.register(messenger, this)
+        pictureUploads =
+            PictureUploadChannel.register(messenger, applicationContext)
+    }
+
+    /**
+     * The queue outlives the engine; only this engine's listener goes,
+     * so answers that come meanwhile wait for the next engine's report.
+     */
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        pictureUploads?.release()
+        pictureUploads = null
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 
     private companion object {

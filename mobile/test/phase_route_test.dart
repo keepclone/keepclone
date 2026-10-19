@@ -246,6 +246,7 @@ void main() {
           themeChoice: choice,
           onAppLog: _noLog,
           startOver: _noStartOver,
+          onOpened: _noOpening,
         ),
       );
       await _frames(tester);
@@ -361,6 +362,7 @@ void main() {
           themeChoice: _systemTheme(),
           onAppLog: _noLog,
           startOver: _noStartOver,
+          onOpened: _noOpening,
         ),
       );
       await _frames(tester);
@@ -375,6 +377,41 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text(_question), findsOneWidget);
+    });
+  });
+
+  group("the picture uploads' report", () {
+    testWidgets('is asked for once when the start settles an open account, '
+        'and not again for a redraw or the phase announced again', (
+      tester,
+    ) async {
+      var openings = 0;
+      final account = _openAccount();
+      final choice = _systemTheme();
+      await _pumpApp(tester, account, choice, onOpened: () => openings++);
+      check(openings).equals(1);
+
+      await choice.choose(ThemeMode.dark);
+      await tester.pumpAndSettle();
+      account.raise(const CoreEvent.phaseChanged(phase: Phase.open()));
+      await tester.pumpAndSettle();
+
+      check(openings).equals(1);
+    });
+
+    testWidgets('is asked for again at the next opening', (tester) async {
+      var openings = 0;
+      final account = _openAccount();
+      await _pumpApp(
+        tester,
+        account,
+        _systemTheme(),
+        onOpened: () => openings++,
+      );
+
+      await _openAgain(tester, account);
+
+      check(openings).equals(2);
     });
   });
 
@@ -1165,6 +1202,19 @@ void main() {
       check(run.stuck.commands.length).equals(sentBefore);
     });
 
+    testWidgets('tells the root of the opening on the new core, and of none '
+        'on the core that did not start', (tester) async {
+      final open = _openAccount();
+      addTearDown(open.close);
+      final run = _StartOverRun(answer: () async => open);
+      await run.pump(tester);
+      check(run.openings).equals(0);
+
+      await run.confirm(tester);
+
+      check(run.openings).equals(1);
+    });
+
     testWidgets('while the removal runs, the screen says it is starting', (
       tester,
     ) async {
@@ -1606,8 +1656,9 @@ Future<void> _dismiss(WidgetTester tester) async {
 Future<void> _pumpApp(
   WidgetTester tester,
   FakeCoreClient core,
-  ThemeChoice choice,
-) async {
+  ThemeChoice choice, {
+  VoidCallback onOpened = _noOpening,
+}) async {
   addTearDown(core.close);
   await tester.pumpWidget(
     KeepcloneApp(
@@ -1615,6 +1666,7 @@ Future<void> _pumpApp(
       themeChoice: choice,
       onAppLog: _noLog,
       startOver: _noStartOver,
+      onOpened: onOpened,
     ),
   );
   await tester.pumpAndSettle();
@@ -1648,6 +1700,9 @@ Future<void> _noLog(BuildContext context) async {}
 /// Start over, where it is not what is tested: no test reaches it.
 Future<Never> _noStartOver() async =>
     throw StateError('this test does not start over');
+
+/// An opening, where the picture uploads' report is not what is tested.
+void _noOpening() {}
 
 const _startOverButton = 'Start over';
 
@@ -1719,6 +1774,9 @@ final class _StartOverRun {
   /// How many times the root's start over was called.
   var calls = 0;
 
+  /// How many times the root was told the account opened.
+  var openings = 0;
+
   Future<CoreClient> _startOver() {
     calls++;
     return _answer?.call() ?? Future.value(next);
@@ -1733,6 +1791,7 @@ final class _StartOverRun {
         themeChoice: choice ?? _systemTheme(),
         onAppLog: _noLog,
         startOver: _startOver,
+        onOpened: () => openings++,
       ),
     );
     await tester.pumpAndSettle();

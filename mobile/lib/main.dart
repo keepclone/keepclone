@@ -27,6 +27,8 @@ import 'settings/settings_screen.dart';
 import 'settings/theme_choice.dart';
 import 'settings/theme_mode_store.dart';
 import 'start_screen.dart';
+import 'sync/picture_upload_channel.dart';
+import 'sync/picture_uploads.dart';
 import 'sync/sync_running.dart';
 
 final _logger = Logger('PhaseRoute');
@@ -59,9 +61,12 @@ const _logFile = 'app_log.jsonl';
 /// before the level has been read — the startup line first — waits for
 /// it and is kept only if that level keeps it.
 ///
-/// The core's lines are forwarded to the log before the first
-/// `Command.start`, which `PhaseRoute` sends: the core raises nothing
-/// unasked before it.
+/// The core's lines are forwarded to the log, and its picture uploads
+/// relayed to the platform, before the first `Command.start`, which
+/// `PhaseRoute` sends: the core raises nothing unasked before it. Each
+/// client has a relay of its own; a start over closes the old one. The
+/// screens draw over the relay's watched client, which readies the
+/// platform's job when an attach is sent.
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   const store = SecureStoreAdapter();
@@ -78,37 +83,68 @@ Future<void> main() async {
   );
   bootstrapLogging(appVersion: _appVersion, kept: appLog.kept);
   await loadCoreLibrary(_packedLibrary);
-  final (directory, themeChoice, _) = await (
+  final uploadPlatform = ChannelPictureUploads();
+  final (directory, themeChoice, _, mover) = await (
     supportDirectory,
     ThemeChoice.read(const ThemeModeStore(store)),
     appLog.choice.load(),
+    _moverOver(uploadPlatform),
   ).wait;
   final databasePath = '${directory.path}/$_databaseFile';
   final core = BridgeCoreClient.starting(
     bindings: bindings,
     databasePath: databasePath,
+    mover: mover,
     store: store,
   );
   forwardCoreLines(core.events);
+  PictureUploads relayOver(CoreClient client) =>
+      PictureUploads(core: client, platform: uploadPlatform, resumed: _resumed);
+  var uploads = relayOver(core);
   Future<CoreClient> startOver() async {
     final next = await BridgeCoreClient.startingOver(
       bindings: bindings,
       databasePath: databasePath,
+      mover: mover,
       store: store,
     );
     forwardCoreLines(next.events);
-    return next;
+    await uploads.close();
+    uploads = relayOver(next);
+    return uploads.watching(next);
   }
 
   runApp(
     KeepcloneApp(
-      core: core,
+      core: uploads.watching(core),
       themeChoice: themeChoice,
       onAppLog: appLog.show,
       startOver: startOver,
+      onOpened: () => unawaited(uploads.opened()),
     ),
   );
 }
+
+/// This shell carries picture uploads, in a job of the platform's that
+/// goes on after the person leaves the app (ADR-0021), from file copies
+/// the core writes where the platform never backs up. A platform that
+/// names no such directory leaves them to the core, which sends them
+/// while the app is open, and the relay then never sees an order.
+Future<UploadMover> _moverOver(PictureUploadPlatform platform) async {
+  try {
+    return UploadMover.shell(directory: await platform.outgoingDirectory());
+  } on Object catch (went) {
+    Logger(
+      'main',
+    ).warning('no directory for upload copies: ${went.runtimeType}');
+    return const UploadMover.core();
+  }
+}
+
+/// Whether the app is in front, where the sync screen says what an
+/// upload's answer left behind.
+bool _resumed() =>
+    WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
 
 /// The whole shell: it routes on the phase, in the mode chosen.
 ///
@@ -127,6 +163,7 @@ class KeepcloneApp extends StatefulWidget {
     required this.themeChoice,
     required this.onAppLog,
     required this.startOver,
+    required this.onOpened,
     super.key,
   });
 
@@ -140,6 +177,10 @@ class KeepcloneApp extends StatefulWidget {
   /// Replaces the notes database and answers the client on the core
   /// started after it; throws where the database was not replaced.
   final Future<CoreClient> Function() startOver;
+
+  /// The account opened on the client drawn now: the relay carrying
+  /// that client's picture uploads sends its report. [PhaseRoute]'s.
+  final VoidCallback onOpened;
 
   @override
   State<KeepcloneApp> createState() => _KeepcloneAppState();
@@ -172,6 +213,7 @@ class _KeepcloneAppState extends State<KeepcloneApp> {
           themeChoice: widget.themeChoice,
           onAppLog: widget.onAppLog,
           onStartOver: _startOver,
+          onOpened: widget.onOpened,
         ),
       ),
     );
@@ -193,6 +235,7 @@ class PhaseRoute extends StatefulWidget {
     required this.themeChoice,
     required this.onAppLog,
     required this.onStartOver,
+    this.onOpened = _nothingToTell,
     super.key,
   });
 
@@ -209,6 +252,14 @@ class PhaseRoute extends StatefulWidget {
   /// database and draws a new route over the core started after it.
   /// Throws where the database was not replaced.
   final Future<void> Function() onStartOver;
+
+  /// Called once per move into the open phase, from the start's reply
+  /// or a `PhaseChanged`, as the kit offer is: the picture uploads'
+  /// report belongs to each opening. A `Start` over an account already
+  /// open raises no `PhaseChanged`, so only this route sees that move.
+  final VoidCallback onOpened;
+
+  static void _nothingToTell() {}
 
   @override
   State<PhaseRoute> createState() => _PhaseRouteState();
@@ -364,6 +415,7 @@ class _PhaseRouteState extends State<PhaseRoute> {
       _opening = null;
     } else if (opens) {
       final opening = _opening = Object();
+      widget.onOpened();
       _offerTheKit(opening);
     }
   }

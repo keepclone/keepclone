@@ -56,15 +56,19 @@ final class BridgeCoreClient implements CoreClient {
   /// attached after it misses what that command announced — the phase,
   /// the status and every unacknowledged notice — and there is no way
   /// to ask for them again but a second `Command.start`.
+  ///
+  /// [mover] is `CoreBindings.start`'s: who carries a picture's upload.
   factory BridgeCoreClient.starting({
     required CoreBindings bindings,
     required String databasePath,
+    required UploadMover mover,
     required ShellSecureStore store,
   }) {
     return BridgeCoreClient(
       bindings,
       bindings.start(
         databasePath: databasePath,
+        mover: mover,
         read: store.read,
         write: store.write,
         remove: store.remove,
@@ -77,13 +81,14 @@ final class BridgeCoreClient implements CoreClient {
   /// [databasePath] is removed and bound again from [store]'s kept
   /// entries (`CoreBindings.startOver`), and only once that has
   /// answered is the core started, as [BridgeCoreClient.starting]
-  /// starts it — over the same path and the same store.
+  /// starts it — over the same path, the same mover and the same store.
   ///
   /// A refused removal is thrown, as `CoreStartOverError`, and nothing
   /// is started. No command goes to any client on the way.
   static Future<BridgeCoreClient> startingOver({
     required CoreBindings bindings,
     required String databasePath,
+    required UploadMover mover,
     required ShellSecureStore store,
   }) async {
     await bindings.startOver(
@@ -95,6 +100,7 @@ final class BridgeCoreClient implements CoreClient {
     return BridgeCoreClient.starting(
       bindings: bindings,
       databasePath: databasePath,
+      mover: mover,
       store: store,
     );
   }

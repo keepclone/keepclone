@@ -31,8 +31,14 @@ abstract interface class CoreBindings {
   /// command before the future has answered and none after it threw,
   /// and what a screen sees is `CoreClient.events`, which carries
   /// events and never an error.
+  ///
+  /// [mover] says who carries a picture's upload: the core itself, or
+  /// this shell, with the directory the core writes each order's file
+  /// copy into. A call that only re-subscribes a live core reads it
+  /// not: one process holds one session.
   Future<Stream<generated.CoreEvent>> start({
     required String databasePath,
+    required generated.UploadMover mover,
     required Future<generated.StoreEntry> Function(String name) read,
     required Future<generated.StoreWrite> Function(String name, String value)
     write,
@@ -86,14 +92,14 @@ final class GeneratedCoreBindings implements CoreBindings {
   @override
   Future<Stream<generated.CoreEvent>> start({
     required String databasePath,
+    required generated.UploadMover mover,
     required Future<generated.StoreEntry> Function(String name) read,
     required Future<generated.StoreWrite> Function(String name, String value)
     write,
     required Future<generated.StoreWrite> Function(String name) remove,
   }) => generated.start(
     databasePath: databasePath,
-    // The core sends this shell's picture uploads itself.
-    mover: const generated.UploadMover.core(),
+    mover: mover,
     read: read,
     write: write,
     remove: remove,

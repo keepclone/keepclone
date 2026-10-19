@@ -46,6 +46,7 @@ void main() {
         themeChoice: choice!,
         onAppLog: _noLog,
         startOver: _noStartOver,
+        onOpened: _noOpening,
       ),
     );
 
@@ -105,6 +106,7 @@ Future<void> _pumpApp(
       themeChoice: choice,
       onAppLog: _noLog,
       startOver: _noStartOver,
+      onOpened: _noOpening,
     ),
   );
   await tester.pumpAndSettle();
@@ -116,6 +118,9 @@ Future<void> _noLog(BuildContext context) async {}
 /// Start over, which no test here reaches.
 Future<Never> _noStartOver() async =>
     throw StateError('this test does not start over');
+
+/// An opening, whose picture uploads' report no test here reads.
+void _noOpening() {}
 
 Future<void> _openSettings(WidgetTester tester) async {
   await tester.tap(find.byTooltip('Open navigation menu'));

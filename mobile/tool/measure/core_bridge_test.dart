@@ -52,6 +52,7 @@ void main() {
       final core = BridgeCoreClient.starting(
         bindings: const GeneratedCoreBindings(),
         databasePath: '${workspace.path}/device-a.sqlite',
+        mover: const UploadMover.core(),
         store: store,
       );
       final seen = EventLog(core);
@@ -171,6 +172,7 @@ void main() {
       final core = BridgeCoreClient.starting(
         bindings: const GeneratedCoreBindings(),
         databasePath: '${workspace.path}/uploading.sqlite',
+        mover: const UploadMover.core(),
         store: MemorySecureStore(),
       );
       final seen = EventLog(core);
@@ -261,6 +263,7 @@ void main() {
       final core = BridgeCoreClient.starting(
         bindings: const GeneratedCoreBindings(),
         databasePath: '${workspace.path}/pushing.sqlite',
+        mover: const UploadMover.core(),
         store: MemorySecureStore(),
       );
       final seen = EventLog(core);
@@ -363,6 +366,7 @@ void main() {
       final first = BridgeCoreClient.starting(
         bindings: const GeneratedCoreBindings(),
         databasePath: path,
+        mover: const UploadMover.core(),
         store: MemorySecureStore(),
       );
       final before = <CoreEvent>[];
@@ -399,6 +403,7 @@ void main() {
       final second = BridgeCoreClient.starting(
         bindings: const GeneratedCoreBindings(),
         databasePath: path,
+        mover: const UploadMover.core(),
         store: MemorySecureStore(),
       );
       final after = <CoreEvent>[];

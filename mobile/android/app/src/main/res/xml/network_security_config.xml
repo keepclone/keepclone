@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- For the platform's HTTP stack, which only the picture upload job
+     uses (PictureUploadSender.kt). It mirrors what the core's own client
+     accepts, so a picture reaches every server the app reaches:
+
+     - cleartext for the whole app: a config is built into the APK and
+       cannot follow an address the person types later. Whether a plain
+       http:// address may be used at all is the core's rule, behind the
+       person's consent (ADR-0044); the job sends only to the address the
+       core put in the order, and follows no redirect.
+     - system and user trust anchors: the core trusts a CA the person
+       installed (ADR-0042 r5).
+
+     The core's TLS does not read this file (rustls-platform-verifier),
+     so narrowing it would narrow the job alone (RFC028). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The words the platform shows while no Dart may run: the picture
+     upload notices (PictureUploadNotification.kt). Every other word in
+     the app is Dart's. -->
+<resources>
+    <plurals name="picture_uploads_running">
+        <item quantity="one">Uploading %d picture</item>
+        <item quantity="other">Uploading %d pictures</item>
+    </plurals>
+    <string name="picture_uploads_channel">Picture uploads</string>
+    <string name="picture_upload_problems_channel">Picture upload problems</string>
+</resources>
