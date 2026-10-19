@@ -532,6 +532,9 @@ impl Document for Recording {
     fn write_field(&mut self, write: FieldWrite) -> Result<(), Error> {
         self.inner.write_field(write)
     }
+    fn write_rank(&mut self, rank: Rank) -> Result<bool, Error> {
+        self.inner.write_rank(rank)
+    }
     fn add_label(&mut self, id: &str) -> Result<(), Error> {
         self.inner.add_label(id)
     }

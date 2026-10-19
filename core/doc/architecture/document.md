@@ -69,7 +69,8 @@ Note:
   lines:        Vec<Line>, in text order; empty for an empty body
   newline_keys: Vec<u64>, the key each line's \n mints, read in one pass;
                 what a keyless checklist row is named by
-  updated_at:   Option<i64> seconds; read, never written (D8)
+  updated_at:   Option<i64> seconds: the newest change that is not a
+                change of place; read, never written (D8)
 Line:           the characters before a \n, and what that \n carries
   text:         RichText: spans, each {text, marks {bold, italic, underline}}
   heading:      None | One | Two
@@ -461,12 +462,19 @@ trap:
 
 Consecutive changes of one peer within the change merge interval —
 1,000 seconds by default — become one change stamped with the *first*
-change's timestamp. `updated_at` is the newest timestamp over the oplog
-frontier, so at the default it would lag an edit by up to that long.
-The crate sets the interval to 0, which still merges changes inside the
-same second. The price is more, smaller change headers; the state-size
-measurement runs with it on. This is not the undo manager's merge
-interval, which is a different setting (see Undo).
+change's timestamp. `updated_at` reads change timestamps (D8), so at
+the default it would lag an edit by up to that long. The crate sets the
+interval to 0, which still merges changes inside the same second. The
+price is more, smaller change headers; the state-size measurement runs
+with it on. This is not the undo manager's merge interval, which is a
+different setting (see Undo).
+
+Loro merges two changes only when their commit messages are equal too
+(`Change::can_merge_right` in loro-internal 1.16). A change of place
+carries a message of its own and an edit none, so an edit made in the
+same second as a move, before it or after it, stays a change of its
+own and keeps its time (*A change's timestamp is also where the horizon
+cuts*, below).
 
 ### Loro's cursor positions and text deltas count events, not characters
 
@@ -1431,6 +1439,13 @@ write_field(write):       a value the note already reads as writes
                           note never pinned writes nothing, makes no
                           undo step and leaves the edited time; a colour
                           taken off twice is one edit
+write_rank(rank):         a move, which is no edit (ADR-0039 r22): what
+                          is pending is committed first, then the rank
+                          alone in one commit outside undo, marked as a
+                          change of place, which updated_at steps past
+                          (D8); the rank held writes nothing. A note's
+                          or a copy's first rank is a write_field inside
+                          the change that makes it, an edit
 add_label / remove_label: a member added, or a non-member removed,
                           writes nothing
 remove_labels(ids):       remove_label per id; through a session one
@@ -1670,7 +1685,11 @@ back in the trash, and a Trash would be a step no press reaches while
 the note is trashed (Undo there is refused) and the first one reached
 after a restore. The steps on both stacks stay, so the next undo after
 a restore takes the edit made before the trash, and an older step on
-another field (a pin) undoes without touching the stamp. Every
+another field (a pin) undoes without touching the stamp. A move's
+rank is kept out alike: `Session::write_rank` writes it in one commit
+outside undo, the strip's shape, because a change of place is not an
+edit (ADR-0039 r22). Recorded instead, the Undo of a note open during
+a drop would put its card back where it was dropped from. Every
 other field written through a session stays an undo step.
 
 A picture's attach and its removal are the fourth, and the ones the
@@ -2135,11 +2154,48 @@ stamp_commits_at(at):        the Unix seconds every following commit
 **The cut, found** (`src/loro/horizon.rs`): per peer, the run of changes
 stamped before the horizon, from the document's own shallow root; then
 shrunk until every included change's dependencies are included, since
-bytes from a peer are checked rather than trusted. Loro reduces the
-frontiers to a common ancestor, so the cut can sit further back than the
-horizon, never nearer. On the state-size example's note (40 lines, 63 KB
-of history) the walk and export take under a millisecond in a release
+bytes from a peer are checked rather than trusted. Then a change of
+place at the cut's frontier (`Document::write_rank`) is left out, and
+the closure checked again, until the frontier holds none: the
+checkpoint's root is an edit, so a cut note reads the edited time it
+read before the cut (D8). That keeps rank writes, and no note content,
+longer than the horizon asks: a note only ever moved since its last
+edit keeps every move made since that edit, however old, so what it
+keeps is bounded by the number of moves, not by time. Loro reduces the
+frontiers to a common ancestor, so the cut can sit further back than
+the horizon, never nearer. On the state-size example's note (40 lines, 63 KB of
+history) the walk and export take under a millisecond in a release
 build.
+
+### A change's timestamp is also where the horizon cuts
+
+```yaml
+trap:
+  binds:
+    - core/crates/keepclone-document/src/loro/document.rs
+    - core/crates/keepclone-document/src/loro/horizon.rs
+    - core/crates/keepclone-core/src/account/notes.rs
+```
+
+A move must leave the edited time alone (ADR-0039 r22), and the
+shortest way there looks like stamping the move's commit with the
+note's older time. It breaks the checkpoint: `cut_before` keeps the
+history back to the changes stamped before the horizon, so a move
+stamped with a time older than the horizon falls behind the cut the
+moment it is made. A device that synced before the drag then holds a
+delta the checkpoint refuses, and gets its offline edit back as a
+conflict copy, where ADR-0040 promises that only a device behind the
+horizon forks.
+
+So every commit keeps the caller's clock, a move included. The move is
+marked instead: its one change carries the commit message
+`keepclone:placement`, and `updated_at` steps past such changes to the
+newest change that is not one (D8). The mark is a message and not a
+container of its own because a message survives a checkpoint, its
+re-export and an updates import, and Loro keeps it on a checkpoint's
+root change, where a root change's containers shrink to its last
+operation's. The cut leaves a move at its frontier out (above), so the
+walk never has to stop on one.
 
 ### A local export leaves out an import still waiting
 
@@ -2646,7 +2702,11 @@ D7:  a join keeps the first line's attributes; characters merge across
      lines; Keep's dropped "x" a known difference; an upper line with
      no characters simply goes (F 5.2)                    # maintainer
      that for any lower line, not only a heading                # prep
-D8:  updated_at is the newest change's timestamp, not a register
+D8:  updated_at is derived from the changes, not a register: the newest
+     change that is not a change of place (ADR-0039 r22). A move
+     commits the rank alone, outside undo, marked by a commit message,
+     stamped now like every commit; the walk steps past such changes,
+     and a checkpoint's cut ends on none                        # prep
 D9:  the state-size gate: a checkpoint at most 4x the body's UTF-8, a
      keystroke's delta at most 512 bytes. Passes with keys and
      placements: 1.36x and 103 bytes (doc/adr/0039-a-note-is-a-crdt-

@@ -29,6 +29,7 @@ use crate::model::{
     Anchor, AttachmentRef, BrokenNote, Checklist, FieldWrite, Heading, Mark,
     Note, Timestamp, is_empty_of, plaintext_of,
 };
+use crate::rank::Rank;
 
 /// How long a run of typing stays one undo step, from its first edit.
 pub const TYPING_STEP_MILLISECONDS: u64 = 1000;
@@ -473,6 +474,21 @@ impl<D: Document> Session<D> {
             document.commit_outside_undo();
         }
         Ok(wrote)
+    }
+
+    /// Gives the note `rank`, its place in the manual order, in one
+    /// commit that is no undo step of this device and that the edited
+    /// time steps past ([`Document::write_rank`]): a change of place is
+    /// no edit of the note (ADR-0039 r22), so no undo puts the card back
+    /// where it was dropped from, and the edited time stays. A pending
+    /// write is committed first as the person's step. The steps on both
+    /// stacks stay, so the next undo takes the edit made before the
+    /// move. The pending toggle, the armed edit and the typing step stay
+    /// too, as for [`Session::write_trash_stamp`], and Loro splits an
+    /// open typing group at the commit the same way. Says whether it
+    /// wrote: a rank the note already reads as writes nothing.
+    pub fn write_rank(&mut self, rank: Rank) -> Result<bool, DocumentError> {
+        self.document.write_rank(rank)
     }
 
     /// Puts `reference` on the note, in one commit that is no undo step

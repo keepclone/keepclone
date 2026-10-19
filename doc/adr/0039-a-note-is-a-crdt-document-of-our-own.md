@@ -11,9 +11,7 @@ built_note: >-
   rank as one value), the one-level view, the empty body, every
   operation, grouped local undo, deltas and checkpoints; the facade
   edits it and the core's sync carries it (F098), and the phone's
-  shell renders it (F100). Not built: the browser's shell (F099); a
-  change of place still moves the edited time and is an undo step in
-  an open note (r22, U023).
+  shell renders it (F100). Not built: the browser's shell (F099).
 decided: 2026-09-16
 revised: [2026-09-16, 2026-09-17, 2026-10-03, 2026-10-19]
 rationale:

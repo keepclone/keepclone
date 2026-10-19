@@ -5,22 +5,55 @@
 
 use loro::{EncodedBlobMode, Frontiers, ID, LoroDoc, VersionVector};
 
+use super::document::is_placement;
 use crate::model::Timestamp;
 
 /// The frontiers of the changes stamped before `horizon`, closed under
-/// their dependencies. Empty when there is no such change, which a
-/// shallow export reads as the start: the whole history.
+/// their dependencies, and ending on no change of place. Empty when
+/// there is no such change, which a shallow export reads as the start:
+/// the whole history.
 ///
 /// Loro keeps timestamps ascending along history, so the changes before
 /// the horizon are a prefix of each peer's changes and, written by Loro,
 /// already closed. A peer's bytes can say otherwise, so the closure is
 /// checked rather than assumed.
+///
+/// A change of place at the cut's frontier (`is_placement`) is left out
+/// of the cut, and kept as history after it: the checkpoint's root is
+/// then an edit, so the edited time reads the same after the cut as
+/// before it. The closure is checked again after each: a change of
+/// another peer can build on an operation inside the change left out,
+/// when Loro merged two of one peer's changes after the other peer saw
+/// the first. The cut then sits further back than the horizon, never
+/// nearer.
 pub(super) fn cut_before(doc: &LoroDoc, horizon: Timestamp) -> Frontiers {
     let mut cut = older_prefix(doc, horizon);
-    while let Some((peer, counter)) = first_open_change(doc, &cut) {
+    loop {
+        while let Some((peer, counter)) = first_open_change(doc, &cut) {
+            cut.insert(peer, counter);
+        }
+        let Some((peer, counter)) = placement_at_frontier(doc, &cut) else {
+            return doc.vv_to_frontiers(&cut);
+        };
         cut.insert(peer, counter);
     }
-    doc.vv_to_frontiers(&cut)
+}
+
+/// A change of place at `cut`'s frontier that the document holds above
+/// its own root, as the peer and the counter the cut has to shrink that
+/// peer to. A change at the root is the root, and stays.
+fn placement_at_frontier(
+    doc: &LoroDoc,
+    cut: &VersionVector,
+) -> Option<(u64, i32)> {
+    let root = doc.shallow_since_vv().to_vv();
+    doc.vv_to_frontiers(cut).iter().find_map(|id| {
+        let change = doc.get_change(id)?;
+        let floor = root.get(&id.peer).copied().unwrap_or(0);
+        let above_root = change.id.counter >= floor;
+        (is_placement(&change) && above_root)
+            .then_some((id.peer, change.id.counter))
+    })
 }
 
 /// Per peer, the end of the run of changes stamped before `horizon`,

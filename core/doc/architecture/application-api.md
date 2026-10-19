@@ -188,6 +188,22 @@ SetColour(None) takes the colour off:
 MoveNote names its neighbours by id, never a rank:
   the shell holds no rank. The core reads what those two notes carry and
   computes a rank between them (ADR-0015)
+A MoveNote naming neither neighbour answers Done and writes nothing:
+  None on either side is the end of the order, so None on both names
+  the two ends, and the note already stands between them. Minting a
+  rank between the two ends would put the note mid-account. The note
+  named is still checked first: one this device does not hold is
+  refused NoSuchNote. The phone's list sends one when every other card
+  of the section left it during the drag (a redraw in flight at the
+  lift)
+A move is no edit:
+  every rank a MoveNote writes, the moved note's and a re-ranked
+  twin's, leaves the note's edited time as it was (Note.updated_at,
+  the Last edited sort, the editor's "Edited" line), on this device and
+  on every device the move reaches, and is no undo step of a note open
+  in an editor (ADR-0039 r22, document.md D8). Keep leaves the edited
+  time alone on a drag. Pin, archive, colour, labels, trash and restore
+  still move it
 A MoveNote whose neighbours do not ascend lands after the previous:
   a pass can reorder the view under a drag, and two devices dropping
   between one pair mint one rank, twins nothing sorts between. Neither
@@ -201,8 +217,8 @@ A MoveNote whose neighbours do not ascend lands after the previous:
   bounds from the view would pass a note it hides, archived or trashed.
   Where the previous is the last of its twins, only the moved note is
   written, between it and the next rank above. A re-ranked note open in
-  an editor is written through its session, one undo step there, like
-  every field but the trash stamp. The rows of the twins and the
+  an editor is written through its session, in a commit outside undo,
+  as the trash stamp is. The rows of the twins and the
   moved note are written in one transaction, so a storage error midway
   stores none of them; a twin open in an editor is changed in its
   session inside that transaction, the session is not rolled back with
@@ -211,9 +227,8 @@ A MoveNote whose neighbours do not ascend lands after the previous:
   that drop, offline, between the same twins naming different twins as
   the previous each spread the tie their own way, and after the merge
   one note can stand a slot off where it was dropped, the same on both
-  devices. A placement counts as an edit for re-ranked twins: the Last
-  edited sort moves every twin ranked to its newest end, and each reads
-  as edited at the drop
+  devices. A re-ranked twin, like the moved note, keeps its edited time
+  and its place in the Last edited sort
 A refused MoveNote names the note that is missing:
   NoSuchNote carries the moved note's id when it is gone, else the
   previous neighbour's, else the next's, and nothing is written. A
@@ -945,6 +960,14 @@ the first one reached after a restore. The rule is keyed on the
 field in `NoteWrite::on_session`, not on the command, so no command
 writes the stamp as an undo step. The steps already on the stack stay:
 the next Undo after a restore takes the edit made before the trash.
+
+**A move is the other exception.** `MoveNote` ranks an open note, the
+moved one or a twin, through its session in a commit outside undo
+(`Session::write_rank`): a change of place is no edit (ADR-0039 r22),
+and a step for it would let Undo put the card back where it was dropped
+from. It does not go through `NoteWrite`; `Placing::write_rank` calls
+the session directly. Unlike the trash stamp, it also leaves the edited
+time alone (`document.md` D8).
 
 **`KeepCopyContent` writes outside undo too**, through a session method
 of its own (`Session::write_content`) rather than through

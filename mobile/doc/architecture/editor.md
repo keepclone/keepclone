@@ -1362,7 +1362,7 @@ notice, and `AcknowledgeNotice` raises a `NoteChanged` for the copy
 where an editor holds it open, so an open copy loses its line with the
 read that follows.
 
-## The more sheet says when the note last moved
+## The more sheet says when the note was last edited, or trashed
 
 The sheet is headed as the old client's was: "Edited 3 hours ago" on a
 live note, from `Note.updatedAt`, and "Deleted 2 days ago" on a trashed

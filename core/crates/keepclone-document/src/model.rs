@@ -803,7 +803,9 @@ pub struct Note {
     /// The key each line's `\n` mints, in text order: what a keyless
     /// line's checklist row is named by ([`ChecklistItem::id`]).
     pub newline_keys: Vec<Key>,
-    /// The newest change's timestamp, `None` before the first edit (D8).
+    /// The edited time: the newest change that is not a change of place
+    /// ([`crate::Document::updated_at`]), `None` before the first edit
+    /// (D8).
     pub updated_at: Option<Timestamp>,
 }
 

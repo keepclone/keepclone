@@ -62,6 +62,9 @@ macro_rules! forwarded {
         fn rank(&self) -> Result<Rank, BrokenNote> {
             self.inner.rank()
         }
+        fn write_rank(&mut self, rank: Rank) -> Result<bool, Error> {
+            self.inner.write_rank(rank)
+        }
         fn created_at(&self) -> Result<Timestamp, BrokenNote> {
             self.inner.created_at()
         }

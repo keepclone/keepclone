@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex};
 use loro::cursor::{Cursor, PosType, Side};
 use loro::event::Diff;
 use loro::{
-    CommitOptions, ContainerID, ContainerTrait, ExportMode, IdSpan, LoroDoc,
-    LoroError, LoroMap, LoroMapValue, LoroText, LoroValue, Subscription,
-    TextDelta, UndoManager, VersionVector,
+    ChangeMeta, CommitOptions, ContainerID, ContainerTrait, ExportMode, ID,
+    IdSpan, LoroDoc, LoroError, LoroMap, LoroMapValue, LoroText, LoroValue,
+    Subscription, TextDelta, UndoManager, VersionVector,
 };
 
 use super::horizon;
@@ -32,6 +32,21 @@ const BODY: &str = "body";
 /// The commit origin of a write no undo stack records. An origin is local
 /// to this document and never exported.
 const OUTSIDE_UNDO: &str = "keepclone:outside-undo";
+
+/// The commit message of a change of the note's place: one change that
+/// writes the rank and nothing else ([`Document::write_rank`]), which
+/// [`Document::updated_at`] steps past and a checkpoint's cut never ends
+/// on (ADR-0039 r22). Unlike an origin, a message belongs to the change:
+/// it is exported with it, kept by a checkpoint, and read by every
+/// device. Loro merges a peer's consecutive changes only under equal
+/// messages, so a change of place never merges with an edit made in the
+/// same second, before it or after it.
+const PLACEMENT: &str = "keepclone:placement";
+
+/// Whether `change` is a change of the note's place ([`PLACEMENT`]).
+pub(super) fn is_placement(change: &ChangeMeta) -> bool {
+    change.message() == PLACEMENT
+}
 
 /// A note held in a Loro document, with this session's undo stack.
 ///
@@ -299,6 +314,40 @@ impl LoroDocument {
         pieces
     }
 
+    /// The edited time ([`Document::updated_at`]), walked back from the
+    /// oplog frontier: from each change there, past changes of place, to
+    /// the first change that is not one. Loro keeps timestamps ascending
+    /// along history, so any edit deeper on that path is older, and the
+    /// newest of those firsts is the newest edit in the whole history,
+    /// over both sides after a merge. A change no newer than the best
+    /// found so far is not walked past, for the same reason.
+    ///
+    /// A change of place with nothing held behind it, at the start of the
+    /// history or at a compacted note's root, counts with its own time. A
+    /// checkpoint's cut never ends on one (`horizon::cut_before`), so a
+    /// root is an edit unless a peer's bytes say otherwise.
+    fn newest_edit(&self) -> Option<Timestamp> {
+        let root = self.doc.shallow_since_vv().to_vv();
+        let mut newest: Option<Timestamp> = None;
+        let mut seen: BTreeSet<ID> = BTreeSet::new();
+        let mut next: Vec<ID> = self.doc.oplog_frontiers().iter().collect();
+        while let Some(id) = next.pop() {
+            let Some(change) = self.doc.get_change(id) else {
+                continue;
+            };
+            let older = newest.is_some_and(|at| change.timestamp <= at);
+            if older || !seen.insert(change.id) {
+                continue;
+            }
+            if steps_past(&change, &root) {
+                next.extend(change.deps.iter());
+            } else {
+                newest = Some(change.timestamp);
+            }
+        }
+        newest
+    }
+
     /// `reopened` carrying this document's stamp, token counter and
     /// watch: the document that takes this one's place.
     fn handed_to(&self, mut reopened: Self) -> Self {
@@ -387,6 +436,14 @@ fn configure(doc: &LoroDoc) {
     // updated_at reads (D8). The default of 1000 s would hold it back by
     // up to that long; 0 still merges within the same second.
     doc.set_change_merge_interval(0);
+}
+
+/// Whether the edited time's walk goes on behind `change`: a change of
+/// place that builds on changes held above the note's `root`.
+fn steps_past(change: &ChangeMeta, root: &VersionVector) -> bool {
+    is_placement(change)
+        && !change.deps.is_empty()
+        && !root.includes_id(change.id)
 }
 
 fn refused(error: impl std::fmt::Display) -> DocumentError {
@@ -566,12 +623,7 @@ impl Document for LoroDocument {
     }
 
     fn updated_at(&self) -> Option<Timestamp> {
-        self.doc
-            .oplog_frontiers()
-            .iter()
-            .filter_map(|id| self.doc.get_change(id))
-            .map(|change| change.timestamp)
-            .max()
+        self.newest_edit()
     }
 
     fn insert_title(
@@ -595,6 +647,20 @@ impl Document for LoroDocument {
 
     fn write_field(&mut self, write: FieldWrite) -> Result<(), DocumentError> {
         registers::write(&self.meta_map(), write)
+    }
+
+    fn write_rank(&mut self, rank: Rank) -> Result<bool, DocumentError> {
+        self.commit_stamped(CommitOptions::new());
+        let meta = self.meta_map();
+        if registers::rank(&meta)? == rank {
+            return Ok(false);
+        }
+        registers::write(&meta, FieldWrite::Rank(rank))?;
+        let placement = CommitOptions::new()
+            .origin(OUTSIDE_UNDO)
+            .commit_msg(PLACEMENT);
+        self.commit_stamped(placement);
+        Ok(true)
     }
 
     fn add_label(&mut self, id: &str) -> Result<(), DocumentError> {

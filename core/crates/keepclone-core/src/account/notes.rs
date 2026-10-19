@@ -812,7 +812,13 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     ///
     /// The neighbours are named by id and never by a rank: a shell holds
     /// no rank, and what they carry is what the new one is computed from.
-    /// `None` on either side is the end of the order.
+    /// `None` on either side is the end of the order, and `None` on both
+    /// leaves the note where it stands and writes nothing.
+    ///
+    /// **A move is no edit** (ADR-0039 r22): every rank it writes, the
+    /// moved note's and a twin's, is a change of place, outside undo and
+    /// left out of the note's edited time ([`Session::write_rank`]). The
+    /// Last edited order and an open note's Undo stay as they were.
     ///
     /// **Neighbours whose ranks do not ascend still take the note**, and
     /// it lands directly after `previous` in the account's manual order:
@@ -1097,12 +1103,18 @@ struct Placing<'a, 'b> {
 }
 
 impl Placing<'_, '_> {
+    /// Neither neighbour named is both ends of the order, where the note
+    /// already stands: nothing is read and nothing is written. A new rank
+    /// minted between the two ends would put it mid-account.
     fn move_between(
         &mut self,
         note_id: &str,
         previous: Option<&str>,
         next: Option<&str>,
     ) -> Result<(), AccountError> {
+        if previous.is_none() && next.is_none() {
+            return Ok(());
+        }
         let lower = self.rank_of(previous)?;
         let upper = self.rank_of(next)?;
         match (previous, &lower, &upper) {
@@ -1218,27 +1230,31 @@ impl Placing<'_, '_> {
         self.write_rank(note_id, rank)
     }
 
-    /// The rank written through the note's open session when it has one,
-    /// as [`Account::write_note_field`] writes a field, and on the row
-    /// read in this transaction otherwise.
+    /// The rank, as a change of place and never an edit (ADR-0039 r22):
+    /// one commit outside undo that the edited time steps past
+    /// ([`Session::write_rank`]). Written through the note's open session
+    /// when it has one, as [`Account::write_note_field`] writes a field,
+    /// and on the row read in this transaction otherwise; the record is
+    /// written only when the rank changed.
     fn write_rank(
         &mut self,
         note_id: &str,
         rank: Rank,
     ) -> Result<(), AccountError> {
-        let write = NoteWrite::Field(FieldWrite::Rank(rank));
         if let Some(session) = self.open_notes.get_mut(note_id) {
             session.stamp_commits_at(self.now);
-            write.on_session(session)?;
-            let edits = [(note_id, Edited::Note(session.document()))];
-            return Ok(self.checked.write_records(&edits, &[])?);
+            if session.write_rank(rank)? {
+                let edits = [(note_id, Edited::Note(session.document()))];
+                self.checked.write_records(&edits, &[])?;
+            }
+            return Ok(());
         }
         let mut note = self
             .checked
             .document(note_id)?
             .ok_or(AccountError::NoSuchNote)?;
         note.stamp_commits_at(self.now);
-        if write.on_stored(&mut note)?.changed {
+        if note.write_rank(rank)? {
             let edits = [(note_id, Edited::Note(&note))];
             self.checked.write_records(&edits, &[])?;
         }
@@ -1278,7 +1294,10 @@ impl<H: Http, C: Clock + Clone + 'static> Account<H, C> {
     /// note is written in one commit outside undo
     /// ([`Session::write_trash_stamp`]). Trashing and restoring move the
     /// note and are not edits of it, as in Keep; recorded, a Restore
-    /// would be the next undo and put the note back in the trash.
+    /// would be the next undo and put the note back in the trash. They
+    /// still move the edited time. A move's rank is the other write
+    /// outside undo, and does not come through here
+    /// ([`Account::move_note`]).
     fn apply_to_note(
         &mut self,
         note_id: &str,

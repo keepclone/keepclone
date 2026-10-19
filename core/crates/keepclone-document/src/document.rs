@@ -148,7 +148,11 @@ pub trait Document {
 
     fn attachments(&self) -> Vec<AttachmentRef>;
 
-    /// The newest change's timestamp, `None` on a note never written.
+    /// The edited time: the newest timestamp of a change that is not a
+    /// change of the note's place ([`Document::write_rank`]), over every
+    /// change this document holds, another device's included. A change
+    /// of place leaves it where it was (ADR-0039 r22). `None` on a note
+    /// never written.
     fn updated_at(&self) -> Option<Timestamp>;
 
     // ---- the fields, one read each -----------------------------------
@@ -263,6 +267,24 @@ pub trait Document {
     /// stamp off rather than dating it (ADR-0013), and the palette's
     /// "Default" takes the colour off rather than writing one.
     fn write_field(&mut self, write: FieldWrite) -> Result<(), DocumentError>;
+
+    /// Gives the note `rank`, its place in the manual order (ADR-0015),
+    /// as a change of place, which is no edit of the note (ADR-0039
+    /// r22). What is pending is committed first, as a change of its own.
+    /// Then the rank alone is committed, in one change that is no undo
+    /// step of this device, marked so that [`Document::updated_at`] steps
+    /// past it on every device. A rank the note already reads as writes
+    /// nothing. Says whether it wrote.
+    ///
+    /// Making a note or a copy writes its rank with
+    /// [`Document::write_field`] instead, inside the change that makes
+    /// it: that change is an edit.
+    ///
+    /// # Errors
+    ///
+    /// [`DocumentError::Broken`] for a stored rank that breaks its rule;
+    /// [`DocumentError::Refused`] if the CRDT refuses the write.
+    fn write_rank(&mut self, rank: Rank) -> Result<bool, DocumentError>;
 
     // ---- the two sets, add-wins (D2) ---------------------------------
 

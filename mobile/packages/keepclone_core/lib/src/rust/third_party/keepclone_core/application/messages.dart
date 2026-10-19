@@ -510,7 +510,12 @@ sealed class Command with _$Command {
   /// order. The neighbours are named by id and never by a rank: the
   /// shell holds no rank, and the core computes one between what those
   /// two carry (ADR-0015). `None` on either side is the end of the
-  /// order.
+  /// order; `None` on both answers `Done` and leaves the note where it
+  /// stands, writing nothing.
+  ///
+  /// A move is no edit (ADR-0039 r22): it moves no note's edited time
+  /// ([`Note::updated_at`]), the moved note's or a re-ranked twin's,
+  /// and adds no step to the Undo of a note open in an editor.
   ///
   /// Neighbours whose ranks do not ascend still answer `Done`, and the
   /// note lands directly after `previous_note_id` in the manual order.
@@ -1839,7 +1844,10 @@ class Note {
   /// The editor's surface as the note carries it, verbatim (ADR-0033).
   final String? colour;
 
-  /// The newest change's Unix seconds, `None` before the first edit.
+  /// When the note was last edited, in Unix seconds, on whichever
+  /// device: a pin, an archive, a colour, a label, a trash and a
+  /// restore count, a move ([`Command::MoveNote`]) does not
+  /// (ADR-0039 r22). `None` before the first edit.
   final PlatformInt64? updatedAt;
 
   /// What the two buttons show the moment the note opens, so a shell
