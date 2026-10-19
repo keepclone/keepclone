@@ -21,6 +21,9 @@ CD  what produces what
                                                         │
  MainActivity.onCreate ─ System.loadLibrary ─ initRustlsVerifier(context)
  lib/main.dart ─ RustLib.init(ExternalLibrary.open('libkeepclone_flutter.so'))
+
+ res/xml/network_security_config.xml ──▶ the platform's HTTP stack only:
+                                          PictureUploadSender.kt (the job)
 ```
 
 ## What is pinned, and where
@@ -247,6 +250,7 @@ problem instead.
 trap:
   binds:
     - mobile/android/app/src/main/AndroidManifest.xml
+    - mobile/android/app/src/main/res/xml/network_security_config.xml
 ```
 
 It builds its own `TrustManagerFactory` over a `KeyStore`, not the
@@ -255,13 +259,15 @@ anchors never reach it. Measured on API 36: with the app declaring
 `<certificates src="system" />` only, `HttpURLConnection` refused a
 user-installed CA and the core's rustls client accepted it.
 
-Two things follow. The app trusts a CA the person installed whether or
-not it asked to — which is the feature, for a self-hosted product
-(ADR-0042 r5). And narrowing trust — pinning, system roots only,
-per-domain rules — cannot be done in XML; it would have to be built
-inside rustls. This manifest therefore declares nothing about trust, and
-a `res/xml/network_security_config.xml` appearing here would be a claim
-the core does not honour.
+So `res/xml/network_security_config.xml` governs one thing in this app:
+the platform's own HTTP stack, which only the picture upload job uses
+(`PictureUploadSender.kt`, RFC028). It declares system and user trust
+anchors and cleartext for the whole app, which is what the core's client
+accepts, so the job reaches every server the app reaches (ADR-0042,
+ADR-0044). Narrowing it would narrow the job alone and leave the core as
+it is: a pin, system roots only or a per-domain rule written there would
+be a claim the core does not honour, and trust that has to hold for
+every call is built inside rustls.
 
 ## A headless emulator boots with the user locked, and hides every app
 

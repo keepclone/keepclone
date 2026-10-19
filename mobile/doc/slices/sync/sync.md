@@ -5,7 +5,8 @@ schedule that belongs to a shell: the core answers *when* it wants to be
 asked again, and this asks.
 [`mobile/doc/architecture/sync.md`](../../architecture/sync.md) is how
 it is built — the clock, the lifecycle mapping, what the core answers
-and what it does not, and the four traps under it.
+and what it does not, picture uploads after the person leaves, and the
+traps under them.
 
 ```text
 lib/sync/
@@ -32,11 +33,23 @@ lib/sync/
   widgets/                   the two ports `list` reaches, the run
                              it hands them, and the banners and
                              cards behind them
+  picture_uploads.dart       the relay `app` builds per core client:
+                             orders and cancels to the platform,
+                             answers back to the core, unread; the
+                             report at each opening; the failure notice;
+                             the watched client the screens send
+                             through, which readies the job at an attach
+  picture_upload_channel.dart  the platform's half as an interface, and
+                             its method channel to the Kotlin job
 ```
 
 ## What it owns, and what it deliberately does not
 
-It owns **the timer, the lifecycle feed and the drawing**. What sync is
+It owns **the timer, the lifecycle feed and the drawing**, and **the
+relay that carries picture uploads** between the core and the platform's
+job (ADR-0021, ADR-0014 §7). The relay reads no answer: which one is a
+success, a mark or a retry is the core's, and the one notice it asks
+for is triggered by the core's status. What sync is
 doing, whether it can, how loud to be, what would help, when the next
 pass is due and which copies were kept are the core's, already derived
 (`core/doc/architecture/application-api.md`, `ADR-0032`). A shell handed
@@ -73,7 +86,9 @@ refused as too large is put right in its editor, so its card's
 *Open note* pushes that screen, as the list does.
 
 `app` reaches this slice through `sync_running.dart`, which wraps the
-whole open phase; `list` reaches it through the two widgets it hosts,
+whole open phase, and through `picture_uploads.dart` and
+`picture_upload_channel.dart`, which it builds before the first start
+and tells at each opening; `list` reaches it through the two widgets it hosts,
 `widgets/sync_status_action.dart` in the app bar and
 `widgets/sync_banners.dart` as the first sliver of its scroll view,
 and through `widgets/run_covered.dart`, the type of the run each is

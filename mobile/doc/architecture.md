@@ -18,7 +18,7 @@ An index. Each page below is the whole of its scope.
 | [`architecture/notes-list.md`](architecture/notes-list.md) | the notes list: how a view is opened, counted, windowed and closed, how a card's height is known before it exists, the two traps under the packing, selecting notes and what a batch of them is, the drawer's destinations, and the trash as the same view under another filter |
 | [`architecture/pictures.md`](architecture/pictures.md) | a note's pictures: the picker and why a photo's shape is the decoder's answer, the collage the card and the editor share, a tile's states and its mark, why a failed load is evicted before it loads again, the presence handed across every push, and the viewer |
 | [`architecture/settings.md`](architecture/settings.md) | the settings screen: the menus the shell offers and the bounds the core keeps, why the trash's seven days are no row, the theme mode the shell keeps and why it survives a sign-out, the dark theme, and the standing kit row |
-| [`architecture/sync.md`](architecture/sync.md) | whether the notes are getting through: the timer over the core's schedule, what the core answers about sync and what it does not, the lifecycle mapping, the copy a horizon kept, and the four traps under them |
+| [`architecture/sync.md`](architecture/sync.md) | whether the notes are getting through: the timer over the core's schedule, what the core answers about sync and what it does not, the lifecycle mapping, the copy a horizon kept, picture uploads after the person leaves (the relay, the job, its notices), and the traps under them |
 | [`slices/README.md`](slices/README.md) | how the shell is cut, and why the binding package is the core's and not this registry's |
 
 What is *not* here, deliberately:
@@ -42,9 +42,13 @@ lib/main.dart                  the composition root
   ├─ loadCoreLibrary('libkeepclone_flutter.so')
   ├─ ThemeChoice.read(…)        the theme mode, before the first frame,
   │  and the log's level beside it
-  ├─ BridgeCoreClient.starting(bindings:, databasePath:, store:)
+  ├─ ChannelPictureUploads()    the platform's half of picture uploads,
+  │  and the no-backup directory it names for their file copies
+  ├─ BridgeCoreClient.starting(bindings:, databasePath:, mover:, store:)
   ├─ forwardCoreLines(…)        the core's lines into the log
-  └─ KeepcloneApp → PhaseRoute → a screen per phase
+  ├─ PictureUploads(core:, platform:, …)   one relay per client
+  └─ KeepcloneApp → PhaseRoute → a screen per phase; each move into
+     open tells the relay, which sends the core its report
 lib/app_logging.dart           the one root listener: logcat and the
                                log on the phone, each at its level
 lib/start_screen.dart          before there is a phase: the start
@@ -57,7 +61,7 @@ lib/core/                      the seam, and the only way to the core
   bridge_core_client.dart      it, over the generated functions
   core_account.dart  core_views.dart  core_notes.dart
   core_editor.dart   core_sync.dart   core_settings.dart
-                                                   the typed extensions
+  core_uploads.dart                                the typed extensions
   core_secrets.dart            the two named secret crossings
   secure_store_adapter.dart    the keystore behind the core's one port
   core_log_lines.dart          the core's log lines, written through
@@ -91,7 +95,9 @@ lib/log/                       the log on this phone: the file, the
 lib/sync/                      sync while the account is open: the timer
                                over the core's schedule, the lifecycle
                                feed, the indicator and its screen, the
-                               banners, and the copy review
+                               banners, and the copy review; and, for
+                               the whole process, the relay that carries
+                               picture uploads to the platform's job
 
 test/support/                  the shared fake of that seam, the widget
                                harness over it, the fake that holds its
@@ -105,10 +111,28 @@ packages/keepclone_core/       the generated Dart half of the binding
 android/app/src/main/jniLibs/  what `cargo ndk` writes; build output
 android/…/MainActivity.kt      loads the library, then hands the TLS
                                verifier a JNI context; registers the
-                               app's two channels, the sensitive copy
-                               (SensitiveClipboard.kt) and the log's
-                               share sheet (LogShare.kt)
+                               app's three channels, the sensitive copy
+                               (SensitiveClipboard.kt), the log's
+                               share sheet (LogShare.kt) and the
+                               picture uploads (PictureUploadChannel.kt)
+android/…/PictureUploads.kt    the process's queue of upload orders and
+                               their answers, in memory; starts the job
+  PictureUploadJob.kt          Android 14+: the user-initiated data
+                               transfer job that sends after the person
+                               leaves the app
+  PictureUploadService.kt      below 14: the same as a data-sync
+                               foreground service
+  PictureUploadSender.kt       one PUT, by the platform's HTTP stack;
+                               no redirect, no retry
+  PictureUploadNotification.kt the running notice and the failure notice
+android/…/res/xml/network_security_config.xml
+                               what the platform's stack trusts, for the
+                               job alone: the user store, and plain http
 ```
+
+How a picture's upload goes, and when the job starts and ends, is
+[`architecture/sync.md`](architecture/sync.md)'s "Picture uploads
+after the person leaves".
 
 ## How the shell reaches the core
 

@@ -6,6 +6,7 @@ area: auth
 status: accepted
 built: full
 decided: 2026-10-10
+revised: [2026-10-19]
 rationale:
   - id: r1
     kind: preference
@@ -303,3 +304,13 @@ in the roadmap store; `roady rfc path RFC014` locates it. The list of
 what this decision must include is its "What option d must include".
 The release-build measurement behind ADR-0042's paragraph on plain
 `http://` was taken in `F106`.
+
+## Revisions
+
+- **2026-10-19** — **The rule holds for the Android picture upload job
+  too** (`F157`, RFC028). The job sends a picture with the platform's
+  own HTTP stack after the person leaves the app, carrying the device
+  token beside the core's client. It sends only to the address the core
+  put in the order and refuses every redirect itself, answering the 3xx
+  to the core, so no request of the job moves from `https://` to
+  `http://` either, and r4 stands.

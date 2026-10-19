@@ -6,6 +6,7 @@ area: build
 status: accepted
 built: full
 decided: 2026-09-20
+revised: [2026-10-19]
 rationale:
   - id: r1
     kind: empirical
@@ -53,6 +54,25 @@ rationale:
       The cost is that whoever can install a CA on the phone can
       intercept the connection, and what they then see is the device
       token and the request metadata — never note content (ADR-0001).
+  - id: r6
+    kind: logical
+    claim: >-
+      A picture upload that goes on after the person leaves the app is
+      sent by the operating system's own background sender on iOS (a
+      background `URLSession`), so on the phones a second trust rule
+      beside the core's is unavoidable for that one request. On Android
+      the job's sender is the platform's HTTP stack, configured to accept
+      what the core accepts; which address may be used, and whether
+      plain http:// may be, stays the core's rule (ADR-0044), because
+      the job sends only to the address the core put in its order.
+  - id: r7
+    kind: logical
+    claim: >-
+      A network security config is built into the APK and cannot follow
+      an address the person types later, so the platform stack's
+      cleartext allowance is for the whole app or for none; none would
+      refuse every picture to a server the person confirmed over
+      http://.
 alternatives:
   - name: reqwest on rustls with aws-lc-rs, as the lock resolves today
     rejected_because: >-
@@ -68,6 +88,19 @@ alternatives:
       and the bridge turns a callback that cannot answer into a panic.
       The shape stays right on the web, where `fetch` really does
       inherit the platform's trust, and that is where it is kept.
+  - name: the Android upload job sending through the core's own client over JNI
+    rejected_because: >-
+      r6: it keeps one trust rule on Android only, and iOS's background
+      sender is the operating system's whatever Android does. It also
+      needs the core's library loaded and driven from a job that
+      outlives the app's process, with a cancel path across JNI, which
+      is the hardest part of the job to write and test (RFC028 h2).
+  - name: the core's own sender for a server behind a user CA or plain http://
+    rejected_because: >-
+      Two upload paths chosen by the server's address, and the people
+      who run their own server that way, the audience this product is
+      built for, would not get pictures uploaded after leaving the app
+      (RFC028 h3).
 refines:
   - ADR-0038
   - ADR-0010
@@ -77,6 +110,8 @@ binds:
   - core/Cargo.toml
   - core/crates/keepclone-sync/**
   - core/bindings/flutter/**
+  - mobile/android/app/src/main/res/xml/network_security_config.xml
+  - mobile/android/app/src/main/kotlin/dev/keepclone/keepclone/PictureUploadSender.kt
 ---
 
 # ADR-0042: The phone's TLS is rustls on ring, with the platform verifier
@@ -86,6 +121,16 @@ The core keeps its own TLS on phones. `reqwest` over `rustls` with the
 packs the verifier's Android component and hands the core a JNI context
 before the first request; the provider installs itself where the client
 is built, so no shell has to remember it.
+
+One kind of request goes another way: a picture upload the shell
+carries after the person leaves the app
+([ADR-0014](0014-attachments-as-content-addressed-blobs.md) §7,
+[ADR-0021](0021-foreground-sync-and-best-effort-delivery.md)). On
+Android a job of the app's own sends it with the platform's HTTP stack,
+under a network security config that trusts the system and the user
+store and allows plain `http://` for the whole app, so it reaches every
+server the core reaches ("The upload job uses the platform's stack",
+below).
 
 ## What a person can connect to
 
@@ -111,9 +156,11 @@ core is not one of them: it opens its own sockets from Rust, as it does
 for TLS, and the same independence that makes ADR-0042's trust
 behaviour possible makes the cleartext policy miss it too.
 
-So nothing has to be declared for a `http://` base URL to reach a
-server, and nothing prevents one either. Whether the product *offers*
-one is a separate decision this record does not take.
+So nothing the core sends depends on a declaration, and nothing
+declared prevents it. The upload job does read the config, which is
+why the app allows cleartext for the whole app (r7). Whether the
+product *offers* `http://` is a separate decision this record does not
+take ([ADR-0044](0044-a-plain-http-server-needs-the-persons-consent.md)).
 
 ## Why
 
@@ -174,6 +221,41 @@ transport and stays sealed on the far side
 is, and the browser's adapter fills it with `fetch`, which is where that
 shape belongs.
 
+**Two trust rules on the phone, which must say the same thing.** The
+upload job's platform stack trusts what the app's config declares, and
+the core trusts what rustls with the platform verifier accepts. Drift
+can run one way only: the core accepts nothing the platform's stack
+would not, so a mismatch is a picture the job cannot send to a server
+the app otherwise reaches. Whether the two agree for a private CA and
+for plain `http://` is checked on a device, not on the host.
+
+**The job does not inherit the core's request bounds below TCP.** The
+platform's stack sets no `TCP_USER_TIMEOUT`, so the core's 30-second
+limit on a dead connection does not reach it; the order's own phase
+bounds and the job's network constraint end a send that stalls.
+
+## The upload job uses the platform's stack
+
+A picture added on a slow link has to keep going after the person
+leaves the app, and on a phone only a job of the platform's keeps the
+process and its network then. On iOS that sender is the operating
+system's own background `URLSession`, whatever this record chose for
+the core, so a second trust rule on the phones is unavoidable for that
+one request (r6). On Android the job is the app's own Kotlin, and it
+sends with `HttpURLConnection` rather than the core's client over JNI:
+nothing crosses JNI during an upload, and the job needs neither the
+core's library nor its runtime in a process the app may have left.
+
+The config the job runs under mirrors the core rather than narrowing
+it. It declares the system and the user store, because the core trusts
+a CA the person installed (r5); and it allows cleartext for the whole
+app, because a config is fixed at build time and the address is typed
+later (r7). What may be reached stays the core's rule: the job sends
+only to the URL in the core's order, and it refuses every redirect
+itself, since the order carries the device token and
+[ADR-0044](0044-a-plain-http-server-needs-the-persons-consent.md)'s
+redirect rule binds the core's client, not the platform's.
+
 ## To change
 
 The provider is two lines of crate features plus the install beside the
@@ -203,3 +285,20 @@ three routes. Its `50-result.md` carries the routes, the stripped sizes,
 the trust table and the traps whoever builds the chain will hit. The
 roadmap store is not in this repository; `roady task path U007` locates
 it.
+
+The upload job's route, its three options and the reviews are `RFC028`
+(h1, with the review's two corrections: cleartext for the whole app,
+and the job refusing every redirect itself); `F157` built it.
+
+## Revisions
+
+- **2026-10-19** — **A picture upload the shell carries uses the
+  platform's HTTP stack** (`F157`, RFC028 h1). The core's own TLS was
+  every request's; a picture that goes on after the person leaves the
+  app is sent by the Android job with `HttpURLConnection`, under a
+  network security config that trusts the user store and allows
+  cleartext for the whole app, as the core does. The core's TLS, its
+  trust behaviour (r4, r5) and its independence from that config are
+  unchanged; what is new is that a config exists, for the job, and that
+  the phone has two trust rules that must agree (r6, r7, "What this
+  costs").

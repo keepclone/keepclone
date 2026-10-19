@@ -826,6 +826,162 @@ count and the section and no failure lines until a download fails
 again. The "not stored" answer is memory too: a restarted app says
 "Not downloaded yet." on every card until the server answers again.
 
+## Picture uploads after the person leaves
+
+The app starts the core with the shell's mover
+(`UploadMover.shell`, F156): the core hands each owed picture out as an
+order, and a job of the platform's sends it, so the picture goes up
+after the person leaves the app (ADR-0021). Every rule stays the
+core's: which picture is owed, what an answer means, when to try again
+(`core/doc/architecture/attachments.md`, "Two movers"). The shell
+carries bytes and brings back what came, unread.
+
+```text
+SD  a picture attached, then Home (Android 14+)
+
+ PhaseRoute  PictureUploads (Dart)    core               Kotlin               server
+   | opens -> held() -------------------------------------> []
+   |           UploadsHeld [] -----> nothing owed
+   |  attach --------------------------> seal; hand out
+   |           <- UploadsOrdered [A]  (file copy in no_backup/outgoing)
+   |           reveal token; handOut ---------------------> queue A;
+   |                                                         schedule the job
+   |  Home                                                  onStartJob
+   |                                                        (2 s) notice
+   |                                                        PUT file ------->
+   |                                                        <------- 201 ----
+   |           <- answered(A, 201, body) -----------------
+   |           UploadAnswered ---------> row confirmed;
+   |                                     file gone; status
+   |           <- Done
+   |           taken(A) ---------------------------------> queue empty: the
+   |                                                        job ends, notice off
+```
+
+```yaml
+lib/sync/picture_uploads.dart:  the relay; one per core client, built in
+  main before the first Start and alive for the whole process, so a
+  sign-out's cancel, which comes in the command that ends the open phase,
+  still reaches the platform
+lib/sync/picture_upload_channel.dart: the platform as an interface, and
+  its channel to PictureUploadChannel.kt
+android/…/PictureUploads.kt:    the queue, in memory, one for the process
+android/…/PictureUploadJob.kt:  Android 14+, a user-initiated data
+  transfer job; PictureUploadService.kt below 14, a data-sync foreground
+  service; PictureUploadSender.kt, one PUT
+```
+
+**The report comes first in each opening.** At every move into open
+`PhaseRoute` tells the relay (`onOpened`, beside the kit offer), and the
+relay sends `UploadsHeld` with what Kotlin holds. Until its reply the core
+hands nothing out and writes nothing an answer says, so the relay holds
+every answer that came before it; one the report carried is told `taken`
+and not sent again. A `Start` over an account already open raises no
+`PhaseChanged`, which is why the route tells the relay rather than the
+relay reading events.
+
+**When the job starts and ends.** Android lets a user-initiated job, or
+a foreground service, start only while the app is visible. Most of the
+core's hand-out points run then (the report, a pass in front), but an
+attach hands its order out only once the picture is sealed, which can
+end after the person pressed Home. So the screens send through the
+relay's watched client (`PictureUploads.watching`), which tells Kotlin
+`expect` before an attach goes out, and Kotlin starts the job then,
+from the visible screen. A loop with nothing queued waits up to 30 s for
+an expected order; a loop with nothing queued and nothing expected ends.
+An order that reaches Kotlin with no loop running and no start pending
+starts the job itself. A start Android refuses answers every queued
+order `NotConnected`, so the picture stays owed. The loop sends one
+order at a time, in order, and ends when the queue is empty, every
+answer was taken and no order is expected, or 30 s after its last send
+when Dart took no answer (the activity gone): a loop waiting for ever
+would hold the process. A stop from Android (the network
+lost, a quota) answers the send in flight by the phase it was in and
+every other queued order `NotConnected`, and the job does not ask to run
+again: the core decides every retry.
+
+**What the person sees.** While the job runs, a silent notice on a
+low-importance channel: "Uploading 1 picture" or "Uploading N pictures",
+N the orders held, with a bar over their bytes; a tap opens the app;
+it goes when the job ends. It is posted 2 s after the job starts, so a
+send that ends at once (a fast link, a server that refuses) shows none.
+Its words are Kotlin's (`res/values/strings.xml`), since Dart may be gone
+while it runs. When an answer taken while the app is not in front leaves
+the account full, or a note newly holding a picture too large, the relay
+asks for one notice on a channel of its own, in the sync screen's words:
+"Your account is out of storage." or `picturesTooLargeFor(n)`. The
+trigger is the core's `Status` read before the answer and after its
+`Done`, never the answer itself. Offline, a server error and a refusal
+show nothing. No notification permission is asked for: the person can
+allow it in Settings, and the job runs either way.
+
+**Nothing of an order is written.** The token rides in the order in
+memory (RFC029 c, ADR-0008): no file, preference, job extra, log line or
+`toString` holds a header. The file copies are under `noBackupFilesDir`,
+which Android never backs up or moves to another device, and the core
+removes each at its answer and all of them at sign-out.
+
+**A kill ends the upload.** The queue dies with the process, and the
+core, whose report from the next start is empty, hands every owed picture
+out again at the next open; the picture goes whole. Task Manager's Stop
+does the same. Starting again without the app is F158's.
+
+### `schedule()` stops a running job with the same id
+
+```yaml
+trap:
+  binds:
+    - mobile/android/app/src/main/kotlin/dev/keepclone/keepclone/PictureUploads.kt
+```
+
+`JobScheduler.schedule()` over a job of the same id that is running
+stops it, which would abort the send in flight. So an order that comes
+while the loop runs only joins the queue, and the job is scheduled only
+when no loop runs. A job scheduled and not started yet is not scheduled
+again either: the order joins the queue it will send, because a second
+`schedule()` after the person left the app is refused, and the
+`expect` of an attach is what puts a job there before Home. The loop's
+end is decided under the same lock `handOut` reads, so an order that
+joins after it starts a new job rather than waiting in a queue nobody
+sends.
+
+### A user-initiated job with no notice is stopped after ten seconds
+
+```yaml
+trap:
+  binds:
+    - mobile/android/app/src/main/kotlin/dev/keepclone/keepclone/PictureUploadJob.kt
+```
+
+Android stops a user-initiated job as not responding when it has not
+called `setNotification` within 10 s of `onStartJob` (AOSP
+`JobServiceContext`, `NOTIFICATION_TIMEOUT_MILLIS`). The notice waits
+2 s, well under it, and is posted from the main thread: a main thread
+busy past the limit stops the job.
+
+### Android starts the job again in a new process after a kill
+
+```yaml
+trap:
+  binds:
+    - mobile/android/app/src/main/kotlin/dev/keepclone/keepclone/PictureUploadJob.kt
+```
+
+A job whose process dies while it runs is rescheduled
+(`JobServiceContext.onServiceDisconnected`, needsReschedule) and runs
+again in a new process, with no visible app needed, but not always at
+once. Measured on the API 36 emulator: one `kill -9` during an upload
+had a new process started for the job about 30 ms later; another left
+the job pending and ready, no longer user-initiated, unstarted after six
+minutes. A full backup (`bmgr backupnow`) ends the
+app's process too, with the same restart. Task Manager's Stop drops
+the job instead, and below Android 14 the `START_NOT_STICKY` service is
+not started again (API 33 emulator). That process has no
+queue and expects no order, so `onStartJob` returns `false` at once and
+posts no notice; without that, it would wait for a notice it never posts
+and be stopped as not responding. F158 replaces that one place with
+the start of the core without a screen.
+
 ## Android may never deliver `detached`
 
 The observer maps `resumed` to `Foreground`, `hidden` to `Background`

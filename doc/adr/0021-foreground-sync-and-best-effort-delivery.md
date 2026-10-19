@@ -6,8 +6,11 @@ area: system
 status: accepted
 built: partial
 built_note: >-
-  platform-scheduled background delivery is deferred, not rejected
+  platform-scheduled delivery of records is deferred, not rejected; a
+  picture upload started again after a kill, with no screen, is not
+  built (F158)
 decided: 2026-08-03
+revised: [2026-08-05, 2026-08-10, 2026-09-15, 2026-10-19]
 rationale:
   - id: r1
     kind: logical
@@ -37,6 +40,23 @@ rationale:
       scheduled background delivery mutually exclusive with the
       platform-enforced form of a biometric gate, and the pair has to be
       decided together.
+  - id: r5
+    kind: empirical
+    claim: >-
+      A picture cannot go up in the foreground alone on a slow link.
+      Android blocks a backgrounded app's network 5 to 10 seconds after
+      it leaves the front and freezes the process about 70 seconds
+      later, and a stalled upload goes up whole again at the next
+      visit; a 4 MB photo on a 320 kbit/s uplink needs about two minutes
+      in front, so a person who uses the phone in short visits never
+      gets it to another device. Measured on Android 16 in `B167`.
+  - id: r6
+    kind: logical
+    claim: >-
+      A picture is sealed when it is attached, and sending its sealed
+      bytes needs the device token and no key. So a job that carries the
+      upload after the app leaves, while the process lives, reads no
+      key, and r4's trade with the biometric gate does not arise for it.
 alternatives:
   - name: A platform-scheduled job draining the outbox
     rejected_because: >-
@@ -48,6 +68,18 @@ alternatives:
       A device that never comes back online never hears anything, so no
       amount of background work makes it a guarantee. The answer to a
       lost device is revoking it, not racing it.
+  - name: The shell holding the process while the core's own pass sends the picture
+    rejected_because: >-
+      The core's client would have to be driven from a process the app
+      may have left, on Android, and iOS's background sender is the
+      operating system's whatever the core does; the core handing the
+      upload out as an order serves both phones (RFC011 c, not chosen;
+      d chosen).
+  - name: A package moving the picture's bytes on both phones
+    rejected_because: >-
+      It keeps each order, the device token in it, in its own on-disk
+      database, which ADR-0008 forbids, and the shell's half written by
+      hand costs no dependency (RFC011 e, not chosen).
 # Reverse edges are derived, never written:
 #   cairn adr graph ADR-0021
 binds:
@@ -55,6 +87,8 @@ binds:
   - core/crates/keepclone-core/src/application/lifecycle.rs
   - mobile/lib/sync/sync_clock.dart
   - mobile/lib/sync/sync_running.dart
+  - mobile/lib/sync/picture_uploads.dart
+  - mobile/android/app/src/main/kotlin/dev/keepclone/keepclone/PictureUploadJob.kt
   - mobile/doc/architecture/sync.md
 detail:
   - mobile/doc/architecture/sync.md
@@ -65,6 +99,11 @@ detail:
 The app syncs while it is open and online. There is no background sync. An
 edit is delivered by a best-effort push as the app leaves the foreground,
 and by the ordinary loop the next time it is opened.
+
+One thing goes on after the app leaves: a picture's upload. The core
+hands it to a job of the platform's own, which keeps sending once the
+person has switched away ("A picture's upload outlives the app",
+below).
 
 ## Why not background sync
 
@@ -110,6 +149,38 @@ top of it:
 Reliable delivery independent of the app being opened — a platform-scheduled
 job draining the outbox — is deferred, not rejected. It is the one thing
 that helps when the process is killed outright.
+
+## A picture's upload outlives the app
+
+A note is small and goes out in the grace a departure gets. A picture is
+not: on a slow uplink a photo needs minutes, Android cuts a backgrounded
+app's network within seconds, and a cut upload starts again from its
+first byte (r5). Someone who uses the phone in short visits would never
+get the picture to another device, where Google Keep finishes the upload
+on its own.
+
+So a picture's upload is carried by the platform after the app leaves.
+The core hands each owed picture to the shell as an order — the request
+as it builds it, the sealed bytes in a file — and reads the answer the
+shell brings back exactly as it reads its own
+([ADR-0014](0014-attachments-as-content-addressed-blobs.md) §7). On
+Android the order goes to a user-initiated data transfer job of the
+app's own (a data-sync foreground service below Android 14), started
+while the app is visible, with the notice the platform requires; on iOS
+it will be a background `URLSession`. The job retries nothing: an order
+that fails is answered, and the core sends it again at its next hand-out.
+While the process lives the orders are held in memory and the device
+token rides in them, written nowhere
+([ADR-0008](0008-auth-token-in-secure-storage.md)). After a kill,
+Android starts the job again, and the job starts the core with no
+screen, which hands every owed picture out again (RFC029 c).
+
+While the process lives this is not the trade "Pull and push are not
+symmetric" describes: the picture was sealed when it was attached, and
+sending its sealed bytes needs the device token and no key (r6). It is
+not background sync either. Only a picture already sealed goes, and only
+its bytes; no record is pulled or pushed, and edits still wait for the
+departure push or the next open.
 
 ## Pull and push are not symmetric
 
@@ -162,6 +233,16 @@ unattended push needs the keys the strong form withholds. Decide that pair
 together or not at all.
 
 ## Revisions
+
+- **2026-10-19** — **A picture's upload outlives the app** (`F157`,
+  RFC011 d, RFC029 c). The foreground rule left a large picture on a
+  slow link to visits long enough to send it whole, which short visits
+  never are (r5). The core now hands each picture's upload to a job of
+  the platform's, which keeps sending after the app leaves; while the
+  process lives the job reads no key, so the biometric trade does not
+  arise for it (r6). After a kill the job starts the core with no
+  screen (RFC029 c). Records are untouched: the outbox still drains in
+  the foreground and on the way out.
 
 - **2026-09-15** — The web's own question is answered.
   [ADR-0037](0037-web-is-a-supported-target.md) holds a closing tab while

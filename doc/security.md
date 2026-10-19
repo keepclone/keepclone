@@ -319,9 +319,14 @@ and retried instead
 The three adversaries above are the server's host. A device that talks
 to its server over plain `http://` adds a fourth: anyone on a network
 between the phone and the server — the same Wi-Fi, the same LAN, any
-hop across the internet. Android's cleartext policy does not stop it,
-because the core opens its own sockets
-([ADR-0042](adr/0042-the-phones-tls-is-rustls-on-ring.md)).
+hop across the internet. Android's cleartext policy does not stop it.
+The core opens its own sockets
+([ADR-0042](adr/0042-the-phones-tls-is-rustls-on-ring.md)), and the
+picture upload job, which sends with the platform's own HTTP stack
+after the person leaves the app, runs under a network security config
+that allows cleartext for the whole app (RFC028): a config is built
+into the APK and cannot follow an address typed later. The core stays
+the gate: the job sends only to the address the core put in its order.
 
 Note content stays sealed on the wire as at rest
 ([ADR-0001](adr/0001-server-never-reads-note-content.md)). What crosses
@@ -359,7 +364,10 @@ only once the person has ticked a box beside a warning that says
 someone on the network could delete every note on every device. The
 core refuses to send a credential to an `http://` address without that
 confirmation, and follows no redirect at all, so none from `https://`
-to `http://`. The connect screen asks: every control that sends a
+to `http://`. The picture upload job carries the device token too, and
+follows no redirect either: it refuses every one itself and hands the
+3xx back to the core, which reads it as a failed upload. The connect
+screen asks: every control that sends a
 credential waits for the box, and the tick crosses with the command
 (`mobile/doc/architecture/auth.md`).
 
@@ -380,7 +388,10 @@ The core trusts a certificate that chains to a CA in the phone's user
 trust store, not only the system's
 ([ADR-0042](adr/0042-the-phones-tls-is-rustls-on-ring.md)). That is
 what lets a self-hoster's own CA work without the person configuring
-the app. The cost: whoever gets a CA installed on the phone — an
+the app. The picture upload job trusts the same: its platform HTTP
+stack reads the app's network security config, which declares the
+system and the user store, so a picture reaches the server the core
+reaches. The cost: whoever gets a CA installed on the phone — an
 employer's device management, or someone holding the phone unlocked —
 and sits between it and the server can open the `https://` connection.
 They then read and do what a listener on an `http://` link can, in the
@@ -431,6 +442,15 @@ The keyring's own gate has two forms, and
 the choice is not free: gating it in the app protects against someone holding
 your unlocked phone, while gating the keychain entry itself is stronger and
 permanently rules out any unattended push, since sealing needs the key.
+
+**A picture on its way up is a sealed copy, and never backed up.** On
+Android the core writes each picture it hands to the upload job as a
+file of its sealed bytes under the app's no-backup directory, which
+Android never copies into a backup or to another device. The core
+removes each file once its answer is read or its order cancelled, and
+every one at sign-out. The device token the upload needs rides in the
+order in memory and is written nowhere but the keychain entry the core
+already keeps (ADR-0008).
 
 **Remote wipe is not something this design can offer.** Revoking a device stops
 future sync; it cannot reach back and erase what is already there, because an

@@ -16,6 +16,9 @@ lib/core/core_notes.dart            list's commands, the editor session,
 lib/core/core_editor.dart           the pass and the status, and the
 lib/core/core_sync.dart             account's settings and this
 lib/core/core_settings.dart         device's
+lib/core/core_uploads.dart        the two commands a shell that carries
+                                  picture uploads sends: its report and
+                                  each order's answer, passed unread
 lib/core/core_times.dart          every time the core answers, as a
                                   DateTime: one getter per field, the
                                   one place a unit is known
@@ -308,6 +311,14 @@ the two named crossings — `secretOf` in, `plaintextOf` out — and the
 claim is pinned twice: `test/core/core_secrets_test.dart` for what this
 shell renders, and `packages/keepclone_core/test/secrets_test.dart`
 against the real library for what the generated value renders.
+
+`plaintextOf` has two callers, each at the one call that needs the
+plaintext. `lib/auth/secret_crossing.dart` shows the recovery kit and
+the API key. `lib/sync/picture_uploads.dart` reveals a picture upload's
+`Authorization` value at the call that hands the order to the platform's
+job, which keeps it in memory for that request and writes it nowhere
+(RFC029 c, ADR-0008). Both take the function injected, so
+`fvm flutter test` runs them without the library.
 
 ## The store's own values are plain Strings, and they print
 
