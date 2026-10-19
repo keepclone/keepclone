@@ -953,7 +953,9 @@ the default suite's reach.
 It is what a `linux/` desktop runner would otherwise have been for, and
 it costs nineteen generated files fewer.
 
-`core_version_test.dart` needs the library and nothing else, and so does
+`core_version_test.dart` — the version, and the app's colours held equal
+to the theme fixture the widget tests draw under — needs the library
+and nothing else, and so does
 `start_over_test.dart`: a start refused over a file SQLite cannot read,
 the start over, and a start that settles where the kept entries say —
 the one check that the secret store's Dart callbacks answer while the
