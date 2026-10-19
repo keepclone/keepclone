@@ -100,14 +100,15 @@ pub use messages::{
     AccountSettings, AccountState, Activity, AddressVerdict, ApiKey, AtRisk,
     CancelledUploads, Card, CardAttachment, CardCopyNotice, CardPreview,
     CarriedLabel, ChecklistRow, Command, CopyNotice, CoreEvent, Delivery,
-    Device, DeviceSettings, Failure, Heading, Health, HeldRow, HeldUpload,
-    HoldReason, Label, LabelCoverage, LifecycleEvent, Line, LogLevel, Loudness,
-    Mark, NoAccountCause, Note, NoteAction, NoteLayout, NoteRefusal,
-    NoteWithPicturesTooLarge, Notice, NoticeCause, Operation, OrderBounds,
-    OrderHeader, Origin, PassEnded, PassOutcome, Phase, PreviewLine,
-    PreviewRun, QuarantinedRow, RecordKind, Remedy, Reply, RowKind, Schedule,
-    ServerDescription, Settings, Severity, Span, Status, Transfer,
-    UploadAnswer, UploadMover, UploadOrder, ViewFilter, ViewSort,
+    Device, DeviceSettings, Failure, Fill, Heading, Health, HeldRow,
+    HeldUpload, HoldReason, Label, LabelCoverage, LifecycleEvent, Line,
+    LogLevel, Loudness, Mark, NoAccountCause, Note, NoteAction, NoteColour,
+    NoteLayout, NoteRefusal, NoteWithPicturesTooLarge, Notice, NoticeCause,
+    Operation, OrderBounds, OrderHeader, Origin, PassEnded, PassOutcome, Phase,
+    PreviewLine, PreviewRun, QuarantinedRow, RecordKind, Remedy, Reply,
+    RowKind, Schedule, SchemeColours, ServerDescription, Settings, Severity,
+    Span, Status, Swatch, ThemeColours, Transfer, UploadAnswer, UploadMover,
+    UploadOrder, ViewFilter, ViewSort,
 };
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub use session::Session;

@@ -61,6 +61,9 @@ pub enum PassOutcome {}
 pub enum Delivery {}
 
 #[frb(non_opaque)]
+pub enum NoteColour {}
+
+#[frb(non_opaque)]
 pub enum CardCopyNotice {}
 
 #[frb(non_opaque)]

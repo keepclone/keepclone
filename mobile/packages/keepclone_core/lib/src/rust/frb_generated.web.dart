@@ -142,6 +142,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Failure dco_decode_box_autoadd_failure(dynamic raw);
 
   @protected
+  Fill dco_decode_box_autoadd_fill(dynamic raw);
+
+  @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
 
   @protected
@@ -152,6 +155,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NoteAction dco_decode_box_autoadd_note_action(dynamic raw);
+
+  @protected
+  NoteColour dco_decode_box_autoadd_note_colour(dynamic raw);
 
   @protected
   Notice dco_decode_box_autoadd_notice(dynamic raw);
@@ -292,6 +298,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Failure dco_decode_failure(dynamic raw);
 
   @protected
+  Fill dco_decode_fill(dynamic raw);
+
+  @protected
   Heading dco_decode_heading(dynamic raw);
 
   @protected
@@ -393,6 +402,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Span> dco_decode_list_span(dynamic raw);
 
   @protected
+  List<Swatch> dco_decode_list_swatch(dynamic raw);
+
+  @protected
   List<UploadOrder> dco_decode_list_upload_order(dynamic raw);
 
   @protected
@@ -412,6 +424,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NoteAction dco_decode_note_action(dynamic raw);
+
+  @protected
+  NoteColour dco_decode_note_colour(dynamic raw);
 
   @protected
   NoteLayout dco_decode_note_layout(dynamic raw);
@@ -454,6 +469,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NoAccountCause? dco_decode_opt_box_autoadd_no_account_cause(dynamic raw);
+
+  @protected
+  NoteColour? dco_decode_opt_box_autoadd_note_colour(dynamic raw);
 
   @protected
   RecordKind? dco_decode_opt_box_autoadd_record_kind(dynamic raw);
@@ -513,6 +531,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Schedule dco_decode_schedule(dynamic raw);
 
   @protected
+  SchemeColours dco_decode_scheme_colours(dynamic raw);
+
+  @protected
   ServerDescription dco_decode_server_description(dynamic raw);
 
   @protected
@@ -535,6 +556,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StoreWrite dco_decode_store_write(dynamic raw);
+
+  @protected
+  Swatch dco_decode_swatch(dynamic raw);
+
+  @protected
+  ThemeColours dco_decode_theme_colours(dynamic raw);
 
   @protected
   TitleInsertion dco_decode_title_insertion(dynamic raw);
@@ -672,6 +699,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Failure sse_decode_box_autoadd_failure(SseDeserializer deserializer);
 
   @protected
+  Fill sse_decode_box_autoadd_fill(SseDeserializer deserializer);
+
+  @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
@@ -684,6 +714,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NoteAction sse_decode_box_autoadd_note_action(SseDeserializer deserializer);
+
+  @protected
+  NoteColour sse_decode_box_autoadd_note_colour(SseDeserializer deserializer);
 
   @protected
   Notice sse_decode_box_autoadd_notice(SseDeserializer deserializer);
@@ -844,6 +877,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Failure sse_decode_failure(SseDeserializer deserializer);
 
   @protected
+  Fill sse_decode_fill(SseDeserializer deserializer);
+
+  @protected
   Heading sse_decode_heading(SseDeserializer deserializer);
 
   @protected
@@ -953,6 +989,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Span> sse_decode_list_span(SseDeserializer deserializer);
 
   @protected
+  List<Swatch> sse_decode_list_swatch(SseDeserializer deserializer);
+
+  @protected
   List<UploadOrder> sse_decode_list_upload_order(SseDeserializer deserializer);
 
   @protected
@@ -972,6 +1011,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NoteAction sse_decode_note_action(SseDeserializer deserializer);
+
+  @protected
+  NoteColour sse_decode_note_colour(SseDeserializer deserializer);
 
   @protected
   NoteLayout sse_decode_note_layout(SseDeserializer deserializer);
@@ -1020,6 +1062,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NoAccountCause? sse_decode_opt_box_autoadd_no_account_cause(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  NoteColour? sse_decode_opt_box_autoadd_note_colour(
     SseDeserializer deserializer,
   );
 
@@ -1085,6 +1132,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Schedule sse_decode_schedule(SseDeserializer deserializer);
 
   @protected
+  SchemeColours sse_decode_scheme_colours(SseDeserializer deserializer);
+
+  @protected
   ServerDescription sse_decode_server_description(SseDeserializer deserializer);
 
   @protected
@@ -1107,6 +1157,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StoreWrite sse_decode_store_write(SseDeserializer deserializer);
+
+  @protected
+  Swatch sse_decode_swatch(SseDeserializer deserializer);
+
+  @protected
+  ThemeColours sse_decode_theme_colours(SseDeserializer deserializer);
 
   @protected
   TitleInsertion sse_decode_title_insertion(SseDeserializer deserializer);
@@ -1285,6 +1341,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_failure(Failure self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_fill(Fill self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_i_64(
     PlatformInt64 self,
     SseSerializer serializer,
@@ -1302,6 +1361,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_note_action(
     NoteAction self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_note_colour(
+    NoteColour self,
     SseSerializer serializer,
   );
 
@@ -1522,6 +1587,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_failure(Failure self, SseSerializer serializer);
 
   @protected
+  void sse_encode_fill(Fill self, SseSerializer serializer);
+
+  @protected
   void sse_encode_heading(Heading self, SseSerializer serializer);
 
   @protected
@@ -1657,6 +1725,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_span(List<Span> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_swatch(List<Swatch> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_upload_order(
     List<UploadOrder> self,
     SseSerializer serializer,
@@ -1682,6 +1753,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_note_action(NoteAction self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_note_colour(NoteColour self, SseSerializer serializer);
 
   @protected
   void sse_encode_note_layout(NoteLayout self, SseSerializer serializer);
@@ -1741,6 +1815,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_no_account_cause(
     NoAccountCause? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_note_colour(
+    NoteColour? self,
     SseSerializer serializer,
   );
 
@@ -1817,6 +1897,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_schedule(Schedule self, SseSerializer serializer);
 
   @protected
+  void sse_encode_scheme_colours(SchemeColours self, SseSerializer serializer);
+
+  @protected
   void sse_encode_server_description(
     ServerDescription self,
     SseSerializer serializer,
@@ -1845,6 +1928,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_store_write(StoreWrite self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_swatch(Swatch self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_theme_colours(ThemeColours self, SseSerializer serializer);
 
   @protected
   void sse_encode_title_insertion(

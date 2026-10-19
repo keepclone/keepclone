@@ -9,6 +9,7 @@ use super::messages::{Card, CardAttachment, CardCopyNotice, Delivery, Notice};
 use super::preview::{PreviewBounds, preview_of};
 use super::views::Standing;
 use crate::account::{AttachmentStanding, UndeliveredAttachments};
+use crate::colour::note_colour;
 
 /// Every note a standing notice names, with the mark its card draws: the
 /// card input that is not in any note, read from the ledger once per
@@ -39,7 +40,7 @@ pub(super) fn card_of(
         // flag back.
         pinned: standing.pinned,
         archived: standing.archived,
-        colour: note.colour.clone(),
+        colour: note_colour(note.colour.as_deref()),
         labels,
         shows_checkboxes: note.show_checkboxes,
         attachments: attachments_of(&note.attachments, pictures),

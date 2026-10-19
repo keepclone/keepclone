@@ -9,8 +9,8 @@
 mod two_devices;
 
 use keepclone_core::application::{
-    Card, Command, CoreEvent, Failure, NoteAction, NoteRefusal, Origin, Reply,
-    ViewFilter, ViewSort,
+    Card, Command, CoreEvent, Failure, NoteAction, NoteColour, NoteRefusal,
+    Origin, Reply, ViewFilter, ViewSort,
 };
 use keepclone_core::document_api::FieldWrite;
 use two_devices::{
@@ -99,15 +99,18 @@ fn a_batch_whose_middle_note_is_gone_applies_to_the_others() {
     let reply = act(
         &mut shell,
         &[&first, &gone, &last],
-        NoteAction::SetColour {
-            colour: colour.clone(),
-        },
+        NoteAction::SetColour { colour },
     );
 
     assert_eq!(reply, acted(&[&first, &last], vec![no_such_note(&gone)]));
     let cards = cards(&mut shell, &view);
-    assert_eq!(card(&cards, &first).colour, colour);
-    assert_eq!(card(&cards, &last).colour, colour);
+    assert!(is_sand(&card(&cards, &first).colour));
+    assert!(is_sand(&card(&cards, &last).colour));
+}
+
+/// Whether `colour` is Sand, Keep's third swatch.
+fn is_sand(colour: &Option<NoteColour>) -> bool {
+    matches!(colour, Some(NoteColour::Swatch { index: 2, .. }))
 }
 
 #[test]
@@ -298,7 +301,7 @@ fn a_colour_over_64_bytes_in_a_batch_is_refused_for_each_note() {
 #[test]
 fn a_colour_of_exactly_64_bytes_is_stored_as_written() {
     let devices = TwoDevices::new();
-    let mut shell = devices.shell();
+    let (mut shell, location) = devices.shell_over_a_file();
     let view = open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
     let note_id = create_note(&mut shell);
     let colour = colour_of(64);
@@ -311,12 +314,14 @@ fn a_colour_of_exactly_64_bytes_is_stored_as_written() {
 
     assert_eq!(reply, Reply::Done);
     let cards = cards(&mut shell, &view);
-    assert_eq!(card(&cards, &note_id).colour, Some(colour));
+    assert_eq!(card(&cards, &note_id).colour, Some(NoteColour::Unreadable));
+    let mut reader = devices.device_at(&location);
+    assert_eq!(reader.note(&note_id).unwrap().colour, Some(colour));
 }
 
 /// The limit guards what this device writes, not what it keeps: a colour
 /// another device wrote is held as it arrived, whatever its length and
-/// whatever it says (ADR-0033).
+/// whatever it says (ADR-0033); a card paints it as Default.
 #[test]
 fn a_colour_another_device_wrote_is_kept_verbatim_whatever_its_length() {
     let devices = TwoDevices::new();
@@ -328,11 +333,13 @@ fn a_colour_another_device_wrote_is_kept_verbatim_whatever_its_length() {
     two_devices::pass(&mut writer);
     devices.clock.advance(two_devices::CADENCE);
     two_devices::pass(&mut writer);
-    let mut shell = devices.shell();
+    let (mut shell, location) = devices.shell_over_a_file();
     two_devices::sync(&mut shell);
 
     let view = open_view(&mut shell, ViewSort::Manual, ViewFilter::Notes);
 
     let cards = cards(&mut shell, &view);
-    assert_eq!(card(&cards, &note_id).colour, Some(colour));
+    assert_eq!(card(&cards, &note_id).colour, Some(NoteColour::Unreadable));
+    let mut reader = devices.device_at(&location);
+    assert_eq!(reader.note(&note_id).unwrap().colour, Some(colour));
 }

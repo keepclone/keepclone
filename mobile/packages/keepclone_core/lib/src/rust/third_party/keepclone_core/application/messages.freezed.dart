@@ -9979,6 +9979,342 @@ String toString() {
 
 
 /// @nodoc
+mixin _$NoteColour {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is NoteColour);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'NoteColour()';
+}
+
+
+}
+
+/// @nodoc
+class $NoteColourCopyWith<$Res>  {
+$NoteColourCopyWith(NoteColour _, $Res Function(NoteColour) __);
+}
+
+
+/// Adds pattern-matching-related methods to [NoteColour].
+extension NoteColourPatterns on NoteColour {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( NoteColour_Swatch value)?  swatch,TResult Function( NoteColour_Shade value)?  shade,TResult Function( NoteColour_Unreadable value)?  unreadable,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case NoteColour_Swatch() when swatch != null:
+return swatch(_that);case NoteColour_Shade() when shade != null:
+return shade(_that);case NoteColour_Unreadable() when unreadable != null:
+return unreadable(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( NoteColour_Swatch value)  swatch,required TResult Function( NoteColour_Shade value)  shade,required TResult Function( NoteColour_Unreadable value)  unreadable,}){
+final _that = this;
+switch (_that) {
+case NoteColour_Swatch():
+return swatch(_that);case NoteColour_Shade():
+return shade(_that);case NoteColour_Unreadable():
+return unreadable(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( NoteColour_Swatch value)?  swatch,TResult? Function( NoteColour_Shade value)?  shade,TResult? Function( NoteColour_Unreadable value)?  unreadable,}){
+final _that = this;
+switch (_that) {
+case NoteColour_Swatch() when swatch != null:
+return swatch(_that);case NoteColour_Shade() when shade != null:
+return shade(_that);case NoteColour_Unreadable() when unreadable != null:
+return unreadable(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( int index,  Fill light,  Fill dark)?  swatch,TResult Function( Fill light,  Fill dark)?  shade,TResult Function()?  unreadable,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case NoteColour_Swatch() when swatch != null:
+return swatch(_that.index,_that.light,_that.dark);case NoteColour_Shade() when shade != null:
+return shade(_that.light,_that.dark);case NoteColour_Unreadable() when unreadable != null:
+return unreadable();case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( int index,  Fill light,  Fill dark)  swatch,required TResult Function( Fill light,  Fill dark)  shade,required TResult Function()  unreadable,}) {final _that = this;
+switch (_that) {
+case NoteColour_Swatch():
+return swatch(_that.index,_that.light,_that.dark);case NoteColour_Shade():
+return shade(_that.light,_that.dark);case NoteColour_Unreadable():
+return unreadable();}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( int index,  Fill light,  Fill dark)?  swatch,TResult? Function( Fill light,  Fill dark)?  shade,TResult? Function()?  unreadable,}) {final _that = this;
+switch (_that) {
+case NoteColour_Swatch() when swatch != null:
+return swatch(_that.index,_that.light,_that.dark);case NoteColour_Shade() when shade != null:
+return shade(_that.light,_that.dark);case NoteColour_Unreadable() when unreadable != null:
+return unreadable();case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class NoteColour_Swatch extends NoteColour {
+  const NoteColour_Swatch({required this.index, required this.light, required this.dark}): super._();
+  
+
+ final  int index;
+ final  Fill light;
+ final  Fill dark;
+
+/// Create a copy of NoteColour
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$NoteColour_SwatchCopyWith<NoteColour_Swatch> get copyWith => _$NoteColour_SwatchCopyWithImpl<NoteColour_Swatch>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is NoteColour_Swatch&&(identical(other.index, index) || other.index == index)&&(identical(other.light, light) || other.light == light)&&(identical(other.dark, dark) || other.dark == dark));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,index,light,dark);
+
+@override
+String toString() {
+  return 'NoteColour.swatch(index: $index, light: $light, dark: $dark)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $NoteColour_SwatchCopyWith<$Res> implements $NoteColourCopyWith<$Res> {
+  factory $NoteColour_SwatchCopyWith(NoteColour_Swatch value, $Res Function(NoteColour_Swatch) _then) = _$NoteColour_SwatchCopyWithImpl;
+@useResult
+$Res call({
+ int index, Fill light, Fill dark
+});
+
+
+
+
+}
+/// @nodoc
+class _$NoteColour_SwatchCopyWithImpl<$Res>
+    implements $NoteColour_SwatchCopyWith<$Res> {
+  _$NoteColour_SwatchCopyWithImpl(this._self, this._then);
+
+  final NoteColour_Swatch _self;
+  final $Res Function(NoteColour_Swatch) _then;
+
+/// Create a copy of NoteColour
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? index = null,Object? light = null,Object? dark = null,}) {
+  return _then(NoteColour_Swatch(
+index: null == index ? _self.index : index // ignore: cast_nullable_to_non_nullable
+as int,light: null == light ? _self.light : light // ignore: cast_nullable_to_non_nullable
+as Fill,dark: null == dark ? _self.dark : dark // ignore: cast_nullable_to_non_nullable
+as Fill,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class NoteColour_Shade extends NoteColour {
+  const NoteColour_Shade({required this.light, required this.dark}): super._();
+  
+
+ final  Fill light;
+ final  Fill dark;
+
+/// Create a copy of NoteColour
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$NoteColour_ShadeCopyWith<NoteColour_Shade> get copyWith => _$NoteColour_ShadeCopyWithImpl<NoteColour_Shade>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is NoteColour_Shade&&(identical(other.light, light) || other.light == light)&&(identical(other.dark, dark) || other.dark == dark));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,light,dark);
+
+@override
+String toString() {
+  return 'NoteColour.shade(light: $light, dark: $dark)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $NoteColour_ShadeCopyWith<$Res> implements $NoteColourCopyWith<$Res> {
+  factory $NoteColour_ShadeCopyWith(NoteColour_Shade value, $Res Function(NoteColour_Shade) _then) = _$NoteColour_ShadeCopyWithImpl;
+@useResult
+$Res call({
+ Fill light, Fill dark
+});
+
+
+
+
+}
+/// @nodoc
+class _$NoteColour_ShadeCopyWithImpl<$Res>
+    implements $NoteColour_ShadeCopyWith<$Res> {
+  _$NoteColour_ShadeCopyWithImpl(this._self, this._then);
+
+  final NoteColour_Shade _self;
+  final $Res Function(NoteColour_Shade) _then;
+
+/// Create a copy of NoteColour
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? light = null,Object? dark = null,}) {
+  return _then(NoteColour_Shade(
+light: null == light ? _self.light : light // ignore: cast_nullable_to_non_nullable
+as Fill,dark: null == dark ? _self.dark : dark // ignore: cast_nullable_to_non_nullable
+as Fill,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class NoteColour_Unreadable extends NoteColour {
+  const NoteColour_Unreadable(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is NoteColour_Unreadable);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+  return 'NoteColour.unreadable()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
 mixin _$Operation {
 
 

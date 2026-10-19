@@ -9,13 +9,13 @@ mod two_devices;
 
 use keepclone_core::application::{
     Card, CardAttachment, Command, CoreEvent, Delivery, Failure, Heading,
-    LabelCoverage, Operation, Origin, PassOutcome, PreviewRun, Reply,
-    ViewFilter, ViewSort,
+    LabelCoverage, NoteColour, Operation, Origin, PassOutcome, PreviewRun,
+    Reply, ViewFilter, ViewSort,
 };
 use keepclone_core::document_api::{
     FieldWrite, Heading as LineHeading, Mark, Rank,
 };
-use keepclone_core::{LabelPurge, NoteOperation, SettingValue};
+use keepclone_core::{LabelPurge, NoteOperation, SettingValue, note_colour};
 use two_devices::{
     CADENCE, Device, Shell, TwoDevices, add_label, attach, body, cards,
     create_label, ids, labels, open_view, operate, pass, record_outcome, send,
@@ -574,9 +574,68 @@ fn a_card_carries_the_colour_the_pin_and_the_label_names() {
     let card = &drawn[0];
     assert_eq!(card.title, "milk");
     assert!(card.pinned);
-    assert_eq!(card.colour.as_deref(), Some("#FFD54F"));
+    assert_eq!(card.colour, note_colour(Some("#FFD54F")));
     assert_eq!(card.labels, vec!["Ärzte".to_owned(), "work".to_owned()]);
     assert!(card.attachments.is_empty());
+}
+
+/// What a note stores is text, any text; what its card and its note say
+/// is what that text paints: a swatch in any case, a shade of any other
+/// `#RRGGBB`, unreadable for the rest, and Default for none.
+#[test]
+fn a_card_and_a_note_say_what_the_stored_colour_paints() {
+    let account = TwoDevices::new();
+    let mut device = account.device();
+    let stored = [
+        ("sand", Some("#fff8b8")),
+        ("imported", Some("#0000FF")),
+        ("unreadable", Some("red")),
+        ("default", None),
+    ];
+    let mut notes = Vec::new();
+    for (title, colour) in stored {
+        let note = titled_note(&mut device, title);
+        write_field(
+            &mut device,
+            &note,
+            FieldWrite::Colour(colour.map(Into::into)),
+        );
+        notes.push(note);
+    }
+    let mut shell = keepclone_core::Application::new(device);
+
+    let view_id = notes_view(&mut shell);
+    let drawn = cards(&mut shell, &view_id);
+
+    let colour_of = |title: &str| {
+        drawn
+            .iter()
+            .find(|card| card.title == title)
+            .unwrap()
+            .colour
+    };
+    let Some(NoteColour::Swatch { index, light, .. }) = colour_of("sand")
+    else {
+        panic!("sand paints {:?}", colour_of("sand"));
+    };
+    assert_eq!((index, light.surface), (2, 0xFFF8B8));
+    assert!(matches!(
+        colour_of("imported"),
+        Some(NoteColour::Shade { .. })
+    ));
+    assert_eq!(colour_of("unreadable"), Some(NoteColour::Unreadable));
+    assert_eq!(colour_of("default"), None);
+    for (note_id, (title, _)) in notes.into_iter().zip(stored) {
+        let open = Command::OpenNote {
+            note_id: note_id.clone(),
+        };
+        assert_eq!(send(&mut shell, open), Reply::Done, "{title}");
+        let read = send(&mut shell, Command::Note { note_id });
+        let Reply::NoteRead { note } = read else {
+            panic!("{title}: {read:?}");
+        };
+        assert_eq!(note.colour, colour_of(title), "{title}");
+    }
 }
 
 /// The example list in `frontend/lib/core/util/name_order.dart`'s own doc
@@ -843,7 +902,7 @@ fn a_card_carries_everything_a_height_is_predicted_from() {
         }]
     );
     assert_eq!(card.labels, vec!["work".to_owned()]);
-    assert_eq!(card.colour.as_deref(), Some("#FFD54F"));
+    assert_eq!(card.colour, note_colour(Some("#FFD54F")));
     assert!(card.pinned);
 }
 
@@ -1108,7 +1167,7 @@ fn the_commands_a_list_offers_move_the_note_they_name() {
     let filed = fresh_cards(&mut shell, ViewFilter::Archive);
 
     assert!(after_writing[0].pinned);
-    assert_eq!(after_writing[0].colour.as_deref(), Some("#FFD54F"));
+    assert_eq!(after_writing[0].colour, note_colour(Some("#FFD54F")));
     assert_eq!(after_writing[0].labels, vec!["work".to_owned()]);
     assert_eq!(filed[0].id, note_id);
     assert_eq!(filed[0].colour, None);
@@ -2029,7 +2088,7 @@ fn a_view_answers_only_the_range_that_moved() {
     );
     let order: Vec<&str> = drawn.iter().map(|card| card.id.as_str()).collect();
     assert_eq!(order, vec![three.as_str(), two.as_str(), one.as_str()]);
-    assert_eq!(drawn[1].colour.as_deref(), Some("#FFD54F"));
+    assert_eq!(drawn[1].colour, note_colour(Some("#FFD54F")));
 }
 
 #[test]
@@ -2329,7 +2388,7 @@ fn a_cleared_colour_converges_with_one_set_elsewhere() {
     assert_eq!(here[0].colour, there[0].colour);
     assert!(
         here[0].colour.is_none()
-            || here[0].colour.as_deref() == Some("#80D8FF")
+            || here[0].colour == note_colour(Some("#80D8FF"))
     );
 }
 

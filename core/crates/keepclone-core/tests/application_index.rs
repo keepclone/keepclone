@@ -11,11 +11,11 @@
 #[path = "support/two_devices.rs"]
 mod two_devices;
 
-use keepclone_core::Application;
 use keepclone_core::application::{
     Card, Command, Operation, PassEnded, Reply, ViewFilter, ViewSort,
 };
 use keepclone_core::document_api::FieldWrite;
+use keepclone_core::{Application, note_colour};
 use keepclone_crypto::blob_envelope::is_address;
 use keepclone_document::{Document, LoroDocument, Note};
 use keepclone_storage::rusqlite::{Connection, params};
@@ -469,7 +469,7 @@ fn a_pulled_edit_of_a_closed_note_shows_in_the_next_window_and_count() {
     let shown = cards(&mut shell, &view_id);
     let card = card(&shown, &note_id).unwrap();
     assert_eq!(card.title, "oat milk");
-    assert_eq!(card.colour.as_deref(), Some("#fff475"));
+    assert_eq!(card.colour, note_colour(Some("#fff475")));
     assert_eq!(status(&mut shell).attachments_not_on_device, 1);
     checked_index(location);
 }
@@ -655,7 +655,7 @@ fn pinning_and_colouring_a_closed_note_shows_on_its_card() {
     let shown = cards(&mut shell, &view_id);
     let card = card(&shown, &note_id).unwrap();
     assert!(card.pinned);
-    assert_eq!(card.colour.as_deref(), Some("#aecbfa"));
+    assert_eq!(card.colour, note_colour(Some("#aecbfa")));
     assert!(checked_index(location).contains(&note_id));
 }
 

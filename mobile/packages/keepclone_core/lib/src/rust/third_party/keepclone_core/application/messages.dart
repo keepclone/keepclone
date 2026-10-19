@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'messages.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// What every device on the account reads.
 class AccountSettings {
@@ -153,9 +153,10 @@ class Card {
   /// is `Counted`'s `archived_count`, never a scan of this.
   final bool archived;
 
-  /// The card's surface as the note carries it, verbatim (ADR-0033);
-  /// a value a shell cannot read renders uncoloured.
-  final String? colour;
+  /// What the card paints for the note's colour, worked out by the
+  /// core from the text the note stores; `None` is Default, which
+  /// paints the scheme's own (ADR-0033).
+  final NoteColour? colour;
 
   /// The names of the labels the note carries, resolved through the
   /// alias chain and in the order the strip draws them. Names rather
@@ -1533,6 +1534,30 @@ sealed class Failure with _$Failure {
   }) = Failure_OutOfRange;
 }
 
+/// What a coloured note paints in one brightness, each as `0xRRGGBB`.
+class Fill {
+  /// The note's own fill: a card, or the editor edge to edge.
+  final int surface;
+
+  /// The fill of a control over the note — a pill, a round button, a
+  /// picture tile not drawn yet — one step from `surface` toward the
+  /// ink.
+  final int control;
+
+  const Fill({required this.surface, required this.control});
+
+  @override
+  int get hashCode => surface.hashCode ^ control.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Fill &&
+          runtimeType == other.runtimeType &&
+          surface == other.surface &&
+          control == other.control;
+}
+
 /// A preview line's heading level: Keep's two, or none.
 enum Heading {
   none,
@@ -1841,8 +1866,9 @@ class Note {
   /// the read after it says.
   final PlatformInt64? trashedAt;
 
-  /// The editor's surface as the note carries it, verbatim (ADR-0033).
-  final String? colour;
+  /// What the editor paints for the note's colour, as [`Card::colour`]
+  /// says; `None` is Default.
+  final NoteColour? colour;
 
   /// When the note was last edited, in Unix seconds, on whichever
   /// device: a pin, an archive, a colour, a label, a trash and a
@@ -1942,6 +1968,30 @@ sealed class NoteAction with _$NoteAction {
       NoteAction_RemoveLabel;
   const factory NoteAction.trash() = NoteAction_Trash;
   const factory NoteAction.restore() = NoteAction_Restore;
+}
+
+@freezed
+sealed class NoteColour with _$NoteColour {
+  const NoteColour._();
+
+  /// One of Keep's eleven, matched without regard to case: `index` is
+  /// its place in [`ThemeColours::palette`], and the fills are Keep's
+  /// own values with their controls.
+  const factory NoteColour.swatch({
+    required int index,
+    required Fill light,
+    required Fill dark,
+  }) = NoteColour_Swatch;
+
+  /// Any other `#RRGGBB`: its own hue and saturation, moved in
+  /// lightness only as far as the control over it needs to read.
+  const factory NoteColour.shade({required Fill light, required Fill dark}) =
+      NoteColour_Shade;
+
+  /// Text that is not `#RRGGBB`. It paints as Default does; the note
+  /// keeps the text, and a write from this device never replaces it on
+  /// its own.
+  const factory NoteColour.unreadable() = NoteColour_Unreadable;
 }
 
 /// How the list lays its cards out: side by side, or one under another.
@@ -2599,6 +2649,213 @@ class Schedule {
           lastTriedAt == other.lastTriedAt;
 }
 
+/// One brightness's colours, each as `0xRRGGBB`, named after the
+/// Material 3 roles a shell's theme takes them into, role for role.
+class SchemeColours {
+  final int primary;
+  final int onPrimary;
+  final int primaryContainer;
+  final int onPrimaryContainer;
+  final int primaryFixed;
+  final int primaryFixedDim;
+  final int onPrimaryFixed;
+  final int onPrimaryFixedVariant;
+  final int secondary;
+  final int onSecondary;
+  final int secondaryContainer;
+  final int onSecondaryContainer;
+  final int secondaryFixed;
+  final int secondaryFixedDim;
+  final int onSecondaryFixed;
+  final int onSecondaryFixedVariant;
+  final int tertiary;
+  final int onTertiary;
+  final int tertiaryContainer;
+  final int onTertiaryContainer;
+  final int tertiaryFixed;
+  final int tertiaryFixedDim;
+  final int onTertiaryFixed;
+  final int onTertiaryFixedVariant;
+  final int error;
+  final int onError;
+  final int errorContainer;
+  final int onErrorContainer;
+
+  /// The ground every screen, dialog and sheet is painted on.
+  final int surface;
+
+  /// The ink: text and icons on `surface` and on every note colour.
+  final int onSurface;
+  final int surfaceDim;
+  final int surfaceBright;
+  final int surfaceContainerLowest;
+  final int surfaceContainerLow;
+  final int surfaceContainer;
+  final int surfaceContainerHigh;
+  final int surfaceContainerHighest;
+  final int onSurfaceVariant;
+  final int outline;
+
+  /// The hairline an uncoloured note is outlined with.
+  final int outlineVariant;
+  final int shadow;
+  final int scrim;
+  final int inverseSurface;
+  final int onInverseSurface;
+  final int inversePrimary;
+  final int surfaceTint;
+
+  const SchemeColours({
+    required this.primary,
+    required this.onPrimary,
+    required this.primaryContainer,
+    required this.onPrimaryContainer,
+    required this.primaryFixed,
+    required this.primaryFixedDim,
+    required this.onPrimaryFixed,
+    required this.onPrimaryFixedVariant,
+    required this.secondary,
+    required this.onSecondary,
+    required this.secondaryContainer,
+    required this.onSecondaryContainer,
+    required this.secondaryFixed,
+    required this.secondaryFixedDim,
+    required this.onSecondaryFixed,
+    required this.onSecondaryFixedVariant,
+    required this.tertiary,
+    required this.onTertiary,
+    required this.tertiaryContainer,
+    required this.onTertiaryContainer,
+    required this.tertiaryFixed,
+    required this.tertiaryFixedDim,
+    required this.onTertiaryFixed,
+    required this.onTertiaryFixedVariant,
+    required this.error,
+    required this.onError,
+    required this.errorContainer,
+    required this.onErrorContainer,
+    required this.surface,
+    required this.onSurface,
+    required this.surfaceDim,
+    required this.surfaceBright,
+    required this.surfaceContainerLowest,
+    required this.surfaceContainerLow,
+    required this.surfaceContainer,
+    required this.surfaceContainerHigh,
+    required this.surfaceContainerHighest,
+    required this.onSurfaceVariant,
+    required this.outline,
+    required this.outlineVariant,
+    required this.shadow,
+    required this.scrim,
+    required this.inverseSurface,
+    required this.onInverseSurface,
+    required this.inversePrimary,
+    required this.surfaceTint,
+  });
+
+  @override
+  int get hashCode =>
+      primary.hashCode ^
+      onPrimary.hashCode ^
+      primaryContainer.hashCode ^
+      onPrimaryContainer.hashCode ^
+      primaryFixed.hashCode ^
+      primaryFixedDim.hashCode ^
+      onPrimaryFixed.hashCode ^
+      onPrimaryFixedVariant.hashCode ^
+      secondary.hashCode ^
+      onSecondary.hashCode ^
+      secondaryContainer.hashCode ^
+      onSecondaryContainer.hashCode ^
+      secondaryFixed.hashCode ^
+      secondaryFixedDim.hashCode ^
+      onSecondaryFixed.hashCode ^
+      onSecondaryFixedVariant.hashCode ^
+      tertiary.hashCode ^
+      onTertiary.hashCode ^
+      tertiaryContainer.hashCode ^
+      onTertiaryContainer.hashCode ^
+      tertiaryFixed.hashCode ^
+      tertiaryFixedDim.hashCode ^
+      onTertiaryFixed.hashCode ^
+      onTertiaryFixedVariant.hashCode ^
+      error.hashCode ^
+      onError.hashCode ^
+      errorContainer.hashCode ^
+      onErrorContainer.hashCode ^
+      surface.hashCode ^
+      onSurface.hashCode ^
+      surfaceDim.hashCode ^
+      surfaceBright.hashCode ^
+      surfaceContainerLowest.hashCode ^
+      surfaceContainerLow.hashCode ^
+      surfaceContainer.hashCode ^
+      surfaceContainerHigh.hashCode ^
+      surfaceContainerHighest.hashCode ^
+      onSurfaceVariant.hashCode ^
+      outline.hashCode ^
+      outlineVariant.hashCode ^
+      shadow.hashCode ^
+      scrim.hashCode ^
+      inverseSurface.hashCode ^
+      onInverseSurface.hashCode ^
+      inversePrimary.hashCode ^
+      surfaceTint.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SchemeColours &&
+          runtimeType == other.runtimeType &&
+          primary == other.primary &&
+          onPrimary == other.onPrimary &&
+          primaryContainer == other.primaryContainer &&
+          onPrimaryContainer == other.onPrimaryContainer &&
+          primaryFixed == other.primaryFixed &&
+          primaryFixedDim == other.primaryFixedDim &&
+          onPrimaryFixed == other.onPrimaryFixed &&
+          onPrimaryFixedVariant == other.onPrimaryFixedVariant &&
+          secondary == other.secondary &&
+          onSecondary == other.onSecondary &&
+          secondaryContainer == other.secondaryContainer &&
+          onSecondaryContainer == other.onSecondaryContainer &&
+          secondaryFixed == other.secondaryFixed &&
+          secondaryFixedDim == other.secondaryFixedDim &&
+          onSecondaryFixed == other.onSecondaryFixed &&
+          onSecondaryFixedVariant == other.onSecondaryFixedVariant &&
+          tertiary == other.tertiary &&
+          onTertiary == other.onTertiary &&
+          tertiaryContainer == other.tertiaryContainer &&
+          onTertiaryContainer == other.onTertiaryContainer &&
+          tertiaryFixed == other.tertiaryFixed &&
+          tertiaryFixedDim == other.tertiaryFixedDim &&
+          onTertiaryFixed == other.onTertiaryFixed &&
+          onTertiaryFixedVariant == other.onTertiaryFixedVariant &&
+          error == other.error &&
+          onError == other.onError &&
+          errorContainer == other.errorContainer &&
+          onErrorContainer == other.onErrorContainer &&
+          surface == other.surface &&
+          onSurface == other.onSurface &&
+          surfaceDim == other.surfaceDim &&
+          surfaceBright == other.surfaceBright &&
+          surfaceContainerLowest == other.surfaceContainerLowest &&
+          surfaceContainerLow == other.surfaceContainerLow &&
+          surfaceContainer == other.surfaceContainer &&
+          surfaceContainerHigh == other.surfaceContainerHigh &&
+          surfaceContainerHighest == other.surfaceContainerHighest &&
+          onSurfaceVariant == other.onSurfaceVariant &&
+          outline == other.outline &&
+          outlineVariant == other.outlineVariant &&
+          shadow == other.shadow &&
+          scrim == other.scrim &&
+          inverseSurface == other.inverseSurface &&
+          onInverseSurface == other.onInverseSurface &&
+          inversePrimary == other.inversePrimary &&
+          surfaceTint == other.surfaceTint;
+}
+
 /// What a server says about itself, and whether this build can speak to
 /// it.
 ///
@@ -2969,6 +3226,68 @@ class Status {
           notesWithPicturesNotStored == other.notesWithPicturesNotStored &&
           trashedNotesWithPicturesNotStored ==
               other.trashedNotesWithPicturesNotStored;
+}
+
+/// One of Keep's eleven, as the colour sheet offers it.
+class Swatch {
+  /// What the colour is called, which is what a screen reader says.
+  final String name;
+
+  /// What a note given this colour stores, as `#RRGGBB`: Keep's light
+  /// value, which is the colour's identity in both brightnesses.
+  final String value;
+  final Fill light;
+  final Fill dark;
+
+  const Swatch({
+    required this.name,
+    required this.value,
+    required this.light,
+    required this.dark,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^ value.hashCode ^ light.hashCode ^ dark.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Swatch &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          value == other.value &&
+          light == other.light &&
+          dark == other.dark;
+}
+
+/// The app's colours, which are the same on every platform: the two
+/// schemes a shell builds its theme from, and the palette a note's
+/// colour is picked from. What [`crate::theme`] answers.
+class ThemeColours {
+  final SchemeColours light;
+  final SchemeColours dark;
+
+  /// Keep's eleven, in Keep's order; Default is not one of them.
+  final List<Swatch> palette;
+
+  const ThemeColours({
+    required this.light,
+    required this.dark,
+    required this.palette,
+  });
+
+  @override
+  int get hashCode => light.hashCode ^ dark.hashCode ^ palette.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ThemeColours &&
+          runtimeType == other.runtimeType &&
+          light == other.light &&
+          dark == other.dark &&
+          palette == other.palette;
 }
 
 /// What one transfer pass moved (ADR-0014 §7).

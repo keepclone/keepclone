@@ -66,7 +66,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1800284907;
+  int get rustContentHash => 1097354114;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -190,6 +190,8 @@ abstract class RustLibApi extends BaseApi {
     required int iterations,
     required int parallelism,
   });
+
+  Future<ThemeColours> crateApiTheme();
 
   TitleInsertion crateApiTitleInsertion({
     required int titleLength,
@@ -1259,6 +1261,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<ThemeColours> crateApiTheme() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 33,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_theme_colours,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiThemeConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiThemeConstMeta =>
+      const TaskConstMeta(debugName: "theme", argNames: []);
+
+  @override
   TitleInsertion crateApiTitleInsertion({
     required int titleLength,
     required String text,
@@ -1269,7 +1298,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_u_32(titleLength, serializer);
           sse_encode_String(text, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 33)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 34)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_title_insertion,
@@ -1301,7 +1330,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 34,
+            funcId: 35,
             port: port_,
           );
         },
@@ -1330,7 +1359,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 35,
+            funcId: 36,
             port: port_,
           );
         },
@@ -1678,6 +1707,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Fill dco_decode_box_autoadd_fill(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_fill(raw);
+  }
+
+  @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_i_64(raw);
@@ -1699,6 +1734,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   NoteAction dco_decode_box_autoadd_note_action(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_note_action(raw);
+  }
+
+  @protected
+  NoteColour dco_decode_box_autoadd_note_colour(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_note_colour(raw);
   }
 
   @protected
@@ -1842,7 +1883,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       preview: dco_decode_card_preview(arr[2]),
       pinned: dco_decode_bool(arr[3]),
       archived: dco_decode_bool(arr[4]),
-      colour: dco_decode_opt_String(arr[5]),
+      colour: dco_decode_opt_box_autoadd_note_colour(arr[5]),
       labels: dco_decode_list_String(arr[6]),
       showsCheckboxes: dco_decode_bool(arr[7]),
       attachments: dco_decode_list_card_attachment(arr[8]),
@@ -2539,6 +2580,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Fill dco_decode_fill(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return Fill(
+      surface: dco_decode_u_32(arr[0]),
+      control: dco_decode_u_32(arr[1]),
+    );
+  }
+
+  @protected
   Heading dco_decode_heading(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return Heading.values[raw as int];
@@ -2773,6 +2826,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<Swatch> dco_decode_list_swatch(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_swatch).toList();
+  }
+
+  @protected
   List<UploadOrder> dco_decode_list_upload_order(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_upload_order).toList();
@@ -2820,7 +2879,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       pinned: dco_decode_bool(arr[8]),
       archived: dco_decode_bool(arr[9]),
       trashedAt: dco_decode_opt_box_autoadd_i_64(arr[10]),
-      colour: dco_decode_opt_String(arr[11]),
+      colour: dco_decode_opt_box_autoadd_note_colour(arr[11]),
       updatedAt: dco_decode_opt_box_autoadd_i_64(arr[12]),
       canUndo: dco_decode_bool(arr[13]),
       canRedo: dco_decode_bool(arr[14]),
@@ -2846,6 +2905,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return NoteAction_Trash();
       case 6:
         return NoteAction_Restore();
+      default:
+        throw Exception("unreachable");
+    }
+  }
+
+  @protected
+  NoteColour dco_decode_note_colour(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    switch (raw[0]) {
+      case 0:
+        return NoteColour_Swatch(
+          index: dco_decode_u_32(raw[1]),
+          light: dco_decode_box_autoadd_fill(raw[2]),
+          dark: dco_decode_box_autoadd_fill(raw[3]),
+        );
+      case 1:
+        return NoteColour_Shade(
+          light: dco_decode_box_autoadd_fill(raw[1]),
+          dark: dco_decode_box_autoadd_fill(raw[2]),
+        );
+      case 2:
+        return NoteColour_Unreadable();
       default:
         throw Exception("unreachable");
     }
@@ -3039,6 +3120,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   NoAccountCause? dco_decode_opt_box_autoadd_no_account_cause(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_no_account_cause(raw);
+  }
+
+  @protected
+  NoteColour? dco_decode_opt_box_autoadd_note_colour(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_note_colour(raw);
   }
 
   @protected
@@ -3392,6 +3479,62 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SchemeColours dco_decode_scheme_colours(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 46)
+      throw Exception('unexpected arr length: expect 46 but see ${arr.length}');
+    return SchemeColours(
+      primary: dco_decode_u_32(arr[0]),
+      onPrimary: dco_decode_u_32(arr[1]),
+      primaryContainer: dco_decode_u_32(arr[2]),
+      onPrimaryContainer: dco_decode_u_32(arr[3]),
+      primaryFixed: dco_decode_u_32(arr[4]),
+      primaryFixedDim: dco_decode_u_32(arr[5]),
+      onPrimaryFixed: dco_decode_u_32(arr[6]),
+      onPrimaryFixedVariant: dco_decode_u_32(arr[7]),
+      secondary: dco_decode_u_32(arr[8]),
+      onSecondary: dco_decode_u_32(arr[9]),
+      secondaryContainer: dco_decode_u_32(arr[10]),
+      onSecondaryContainer: dco_decode_u_32(arr[11]),
+      secondaryFixed: dco_decode_u_32(arr[12]),
+      secondaryFixedDim: dco_decode_u_32(arr[13]),
+      onSecondaryFixed: dco_decode_u_32(arr[14]),
+      onSecondaryFixedVariant: dco_decode_u_32(arr[15]),
+      tertiary: dco_decode_u_32(arr[16]),
+      onTertiary: dco_decode_u_32(arr[17]),
+      tertiaryContainer: dco_decode_u_32(arr[18]),
+      onTertiaryContainer: dco_decode_u_32(arr[19]),
+      tertiaryFixed: dco_decode_u_32(arr[20]),
+      tertiaryFixedDim: dco_decode_u_32(arr[21]),
+      onTertiaryFixed: dco_decode_u_32(arr[22]),
+      onTertiaryFixedVariant: dco_decode_u_32(arr[23]),
+      error: dco_decode_u_32(arr[24]),
+      onError: dco_decode_u_32(arr[25]),
+      errorContainer: dco_decode_u_32(arr[26]),
+      onErrorContainer: dco_decode_u_32(arr[27]),
+      surface: dco_decode_u_32(arr[28]),
+      onSurface: dco_decode_u_32(arr[29]),
+      surfaceDim: dco_decode_u_32(arr[30]),
+      surfaceBright: dco_decode_u_32(arr[31]),
+      surfaceContainerLowest: dco_decode_u_32(arr[32]),
+      surfaceContainerLow: dco_decode_u_32(arr[33]),
+      surfaceContainer: dco_decode_u_32(arr[34]),
+      surfaceContainerHigh: dco_decode_u_32(arr[35]),
+      surfaceContainerHighest: dco_decode_u_32(arr[36]),
+      onSurfaceVariant: dco_decode_u_32(arr[37]),
+      outline: dco_decode_u_32(arr[38]),
+      outlineVariant: dco_decode_u_32(arr[39]),
+      shadow: dco_decode_u_32(arr[40]),
+      scrim: dco_decode_u_32(arr[41]),
+      inverseSurface: dco_decode_u_32(arr[42]),
+      onInverseSurface: dco_decode_u_32(arr[43]),
+      inversePrimary: dco_decode_u_32(arr[44]),
+      surfaceTint: dco_decode_u_32(arr[45]),
+    );
+  }
+
+  @protected
   ServerDescription dco_decode_server_description(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -3518,6 +3661,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       default:
         throw Exception("unreachable");
     }
+  }
+
+  @protected
+  Swatch dco_decode_swatch(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return Swatch(
+      name: dco_decode_String(arr[0]),
+      value: dco_decode_String(arr[1]),
+      light: dco_decode_fill(arr[2]),
+      dark: dco_decode_fill(arr[3]),
+    );
+  }
+
+  @protected
+  ThemeColours dco_decode_theme_colours(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return ThemeColours(
+      light: dco_decode_scheme_colours(arr[0]),
+      dark: dco_decode_scheme_colours(arr[1]),
+      palette: dco_decode_list_swatch(arr[2]),
+    );
   }
 
   @protected
@@ -3874,6 +4044,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Fill sse_decode_box_autoadd_fill(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_fill(deserializer));
+  }
+
+  @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_i_64(deserializer));
@@ -3897,6 +4073,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   NoteAction sse_decode_box_autoadd_note_action(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_note_action(deserializer));
+  }
+
+  @protected
+  NoteColour sse_decode_box_autoadd_note_colour(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_note_colour(deserializer));
   }
 
   @protected
@@ -4047,7 +4229,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_preview = sse_decode_card_preview(deserializer);
     var var_pinned = sse_decode_bool(deserializer);
     var var_archived = sse_decode_bool(deserializer);
-    var var_colour = sse_decode_opt_String(deserializer);
+    var var_colour = sse_decode_opt_box_autoadd_note_colour(deserializer);
     var var_labels = sse_decode_list_String(deserializer);
     var var_showsCheckboxes = sse_decode_bool(deserializer);
     var var_attachments = sse_decode_list_card_attachment(deserializer);
@@ -4825,6 +5007,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Fill sse_decode_fill(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_surface = sse_decode_u_32(deserializer);
+    var var_control = sse_decode_u_32(deserializer);
+    return Fill(surface: var_surface, control: var_control);
+  }
+
+  @protected
   Heading sse_decode_heading(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
@@ -5187,6 +5377,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<Swatch> sse_decode_list_swatch(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <Swatch>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_swatch(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<UploadOrder> sse_decode_list_upload_order(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -5240,7 +5442,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_pinned = sse_decode_bool(deserializer);
     var var_archived = sse_decode_bool(deserializer);
     var var_trashedAt = sse_decode_opt_box_autoadd_i_64(deserializer);
-    var var_colour = sse_decode_opt_String(deserializer);
+    var var_colour = sse_decode_opt_box_autoadd_note_colour(deserializer);
     var var_updatedAt = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_canUndo = sse_decode_bool(deserializer);
     var var_canRedo = sse_decode_bool(deserializer);
@@ -5290,6 +5492,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return NoteAction_Trash();
       case 6:
         return NoteAction_Restore();
+      default:
+        throw UnimplementedError('');
+    }
+  }
+
+  @protected
+  NoteColour sse_decode_note_colour(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var tag_ = sse_decode_i_32(deserializer);
+    switch (tag_) {
+      case 0:
+        var var_index = sse_decode_u_32(deserializer);
+        var var_light = sse_decode_box_autoadd_fill(deserializer);
+        var var_dark = sse_decode_box_autoadd_fill(deserializer);
+        return NoteColour_Swatch(
+          index: var_index,
+          light: var_light,
+          dark: var_dark,
+        );
+      case 1:
+        var var_light = sse_decode_box_autoadd_fill(deserializer);
+        var var_dark = sse_decode_box_autoadd_fill(deserializer);
+        return NoteColour_Shade(light: var_light, dark: var_dark);
+      case 2:
+        return NoteColour_Unreadable();
       default:
         throw UnimplementedError('');
     }
@@ -5518,6 +5746,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_no_account_cause(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  NoteColour? sse_decode_opt_box_autoadd_note_colour(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_note_colour(deserializer));
     } else {
       return null;
     }
@@ -5948,6 +6189,105 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SchemeColours sse_decode_scheme_colours(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_primary = sse_decode_u_32(deserializer);
+    var var_onPrimary = sse_decode_u_32(deserializer);
+    var var_primaryContainer = sse_decode_u_32(deserializer);
+    var var_onPrimaryContainer = sse_decode_u_32(deserializer);
+    var var_primaryFixed = sse_decode_u_32(deserializer);
+    var var_primaryFixedDim = sse_decode_u_32(deserializer);
+    var var_onPrimaryFixed = sse_decode_u_32(deserializer);
+    var var_onPrimaryFixedVariant = sse_decode_u_32(deserializer);
+    var var_secondary = sse_decode_u_32(deserializer);
+    var var_onSecondary = sse_decode_u_32(deserializer);
+    var var_secondaryContainer = sse_decode_u_32(deserializer);
+    var var_onSecondaryContainer = sse_decode_u_32(deserializer);
+    var var_secondaryFixed = sse_decode_u_32(deserializer);
+    var var_secondaryFixedDim = sse_decode_u_32(deserializer);
+    var var_onSecondaryFixed = sse_decode_u_32(deserializer);
+    var var_onSecondaryFixedVariant = sse_decode_u_32(deserializer);
+    var var_tertiary = sse_decode_u_32(deserializer);
+    var var_onTertiary = sse_decode_u_32(deserializer);
+    var var_tertiaryContainer = sse_decode_u_32(deserializer);
+    var var_onTertiaryContainer = sse_decode_u_32(deserializer);
+    var var_tertiaryFixed = sse_decode_u_32(deserializer);
+    var var_tertiaryFixedDim = sse_decode_u_32(deserializer);
+    var var_onTertiaryFixed = sse_decode_u_32(deserializer);
+    var var_onTertiaryFixedVariant = sse_decode_u_32(deserializer);
+    var var_error = sse_decode_u_32(deserializer);
+    var var_onError = sse_decode_u_32(deserializer);
+    var var_errorContainer = sse_decode_u_32(deserializer);
+    var var_onErrorContainer = sse_decode_u_32(deserializer);
+    var var_surface = sse_decode_u_32(deserializer);
+    var var_onSurface = sse_decode_u_32(deserializer);
+    var var_surfaceDim = sse_decode_u_32(deserializer);
+    var var_surfaceBright = sse_decode_u_32(deserializer);
+    var var_surfaceContainerLowest = sse_decode_u_32(deserializer);
+    var var_surfaceContainerLow = sse_decode_u_32(deserializer);
+    var var_surfaceContainer = sse_decode_u_32(deserializer);
+    var var_surfaceContainerHigh = sse_decode_u_32(deserializer);
+    var var_surfaceContainerHighest = sse_decode_u_32(deserializer);
+    var var_onSurfaceVariant = sse_decode_u_32(deserializer);
+    var var_outline = sse_decode_u_32(deserializer);
+    var var_outlineVariant = sse_decode_u_32(deserializer);
+    var var_shadow = sse_decode_u_32(deserializer);
+    var var_scrim = sse_decode_u_32(deserializer);
+    var var_inverseSurface = sse_decode_u_32(deserializer);
+    var var_onInverseSurface = sse_decode_u_32(deserializer);
+    var var_inversePrimary = sse_decode_u_32(deserializer);
+    var var_surfaceTint = sse_decode_u_32(deserializer);
+    return SchemeColours(
+      primary: var_primary,
+      onPrimary: var_onPrimary,
+      primaryContainer: var_primaryContainer,
+      onPrimaryContainer: var_onPrimaryContainer,
+      primaryFixed: var_primaryFixed,
+      primaryFixedDim: var_primaryFixedDim,
+      onPrimaryFixed: var_onPrimaryFixed,
+      onPrimaryFixedVariant: var_onPrimaryFixedVariant,
+      secondary: var_secondary,
+      onSecondary: var_onSecondary,
+      secondaryContainer: var_secondaryContainer,
+      onSecondaryContainer: var_onSecondaryContainer,
+      secondaryFixed: var_secondaryFixed,
+      secondaryFixedDim: var_secondaryFixedDim,
+      onSecondaryFixed: var_onSecondaryFixed,
+      onSecondaryFixedVariant: var_onSecondaryFixedVariant,
+      tertiary: var_tertiary,
+      onTertiary: var_onTertiary,
+      tertiaryContainer: var_tertiaryContainer,
+      onTertiaryContainer: var_onTertiaryContainer,
+      tertiaryFixed: var_tertiaryFixed,
+      tertiaryFixedDim: var_tertiaryFixedDim,
+      onTertiaryFixed: var_onTertiaryFixed,
+      onTertiaryFixedVariant: var_onTertiaryFixedVariant,
+      error: var_error,
+      onError: var_onError,
+      errorContainer: var_errorContainer,
+      onErrorContainer: var_onErrorContainer,
+      surface: var_surface,
+      onSurface: var_onSurface,
+      surfaceDim: var_surfaceDim,
+      surfaceBright: var_surfaceBright,
+      surfaceContainerLowest: var_surfaceContainerLowest,
+      surfaceContainerLow: var_surfaceContainerLow,
+      surfaceContainer: var_surfaceContainer,
+      surfaceContainerHigh: var_surfaceContainerHigh,
+      surfaceContainerHighest: var_surfaceContainerHighest,
+      onSurfaceVariant: var_onSurfaceVariant,
+      outline: var_outline,
+      outlineVariant: var_outlineVariant,
+      shadow: var_shadow,
+      scrim: var_scrim,
+      inverseSurface: var_inverseSurface,
+      onInverseSurface: var_onInverseSurface,
+      inversePrimary: var_inversePrimary,
+      surfaceTint: var_surfaceTint,
+    );
+  }
+
+  @protected
   ServerDescription sse_decode_server_description(
     SseDeserializer deserializer,
   ) {
@@ -6107,6 +6447,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       default:
         throw UnimplementedError('');
     }
+  }
+
+  @protected
+  Swatch sse_decode_swatch(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_value = sse_decode_String(deserializer);
+    var var_light = sse_decode_fill(deserializer);
+    var var_dark = sse_decode_fill(deserializer);
+    return Swatch(
+      name: var_name,
+      value: var_value,
+      light: var_light,
+      dark: var_dark,
+    );
+  }
+
+  @protected
+  ThemeColours sse_decode_theme_colours(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_light = sse_decode_scheme_colours(deserializer);
+    var var_dark = sse_decode_scheme_colours(deserializer);
+    var var_palette = sse_decode_list_swatch(deserializer);
+    return ThemeColours(light: var_light, dark: var_dark, palette: var_palette);
   }
 
   @protected
@@ -6538,6 +6902,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_fill(Fill self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_fill(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_i_64(
     PlatformInt64 self,
     SseSerializer serializer,
@@ -6568,6 +6938,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_note_action(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_note_colour(
+    NoteColour self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_note_colour(self, serializer);
   }
 
   @protected
@@ -6746,7 +7125,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_card_preview(self.preview, serializer);
     sse_encode_bool(self.pinned, serializer);
     sse_encode_bool(self.archived, serializer);
-    sse_encode_opt_String(self.colour, serializer);
+    sse_encode_opt_box_autoadd_note_colour(self.colour, serializer);
     sse_encode_list_String(self.labels, serializer);
     sse_encode_bool(self.showsCheckboxes, serializer);
     sse_encode_list_card_attachment(self.attachments, serializer);
@@ -7479,6 +7858,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_fill(Fill self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self.surface, serializer);
+    sse_encode_u_32(self.control, serializer);
+  }
+
+  @protected
   void sse_encode_heading(Heading self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.index, serializer);
@@ -7789,6 +8175,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_swatch(List<Swatch> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_swatch(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_upload_order(
     List<UploadOrder> self,
     SseSerializer serializer,
@@ -7841,7 +8236,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.pinned, serializer);
     sse_encode_bool(self.archived, serializer);
     sse_encode_opt_box_autoadd_i_64(self.trashedAt, serializer);
-    sse_encode_opt_String(self.colour, serializer);
+    sse_encode_opt_box_autoadd_note_colour(self.colour, serializer);
     sse_encode_opt_box_autoadd_i_64(self.updatedAt, serializer);
     sse_encode_bool(self.canUndo, serializer);
     sse_encode_bool(self.canRedo, serializer);
@@ -7871,6 +8266,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_i_32(5, serializer);
       case NoteAction_Restore():
         sse_encode_i_32(6, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_note_colour(NoteColour self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    switch (self) {
+      case NoteColour_Swatch(
+        index: final index,
+        light: final light,
+        dark: final dark,
+      ):
+        sse_encode_i_32(0, serializer);
+        sse_encode_u_32(index, serializer);
+        sse_encode_box_autoadd_fill(light, serializer);
+        sse_encode_box_autoadd_fill(dark, serializer);
+      case NoteColour_Shade(light: final light, dark: final dark):
+        sse_encode_i_32(1, serializer);
+        sse_encode_box_autoadd_fill(light, serializer);
+        sse_encode_box_autoadd_fill(dark, serializer);
+      case NoteColour_Unreadable():
+        sse_encode_i_32(2, serializer);
     }
   }
 
@@ -8092,6 +8509,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_no_account_cause(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_note_colour(
+    NoteColour? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_note_colour(self, serializer);
     }
   }
 
@@ -8466,6 +8896,57 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_scheme_colours(SchemeColours self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self.primary, serializer);
+    sse_encode_u_32(self.onPrimary, serializer);
+    sse_encode_u_32(self.primaryContainer, serializer);
+    sse_encode_u_32(self.onPrimaryContainer, serializer);
+    sse_encode_u_32(self.primaryFixed, serializer);
+    sse_encode_u_32(self.primaryFixedDim, serializer);
+    sse_encode_u_32(self.onPrimaryFixed, serializer);
+    sse_encode_u_32(self.onPrimaryFixedVariant, serializer);
+    sse_encode_u_32(self.secondary, serializer);
+    sse_encode_u_32(self.onSecondary, serializer);
+    sse_encode_u_32(self.secondaryContainer, serializer);
+    sse_encode_u_32(self.onSecondaryContainer, serializer);
+    sse_encode_u_32(self.secondaryFixed, serializer);
+    sse_encode_u_32(self.secondaryFixedDim, serializer);
+    sse_encode_u_32(self.onSecondaryFixed, serializer);
+    sse_encode_u_32(self.onSecondaryFixedVariant, serializer);
+    sse_encode_u_32(self.tertiary, serializer);
+    sse_encode_u_32(self.onTertiary, serializer);
+    sse_encode_u_32(self.tertiaryContainer, serializer);
+    sse_encode_u_32(self.onTertiaryContainer, serializer);
+    sse_encode_u_32(self.tertiaryFixed, serializer);
+    sse_encode_u_32(self.tertiaryFixedDim, serializer);
+    sse_encode_u_32(self.onTertiaryFixed, serializer);
+    sse_encode_u_32(self.onTertiaryFixedVariant, serializer);
+    sse_encode_u_32(self.error, serializer);
+    sse_encode_u_32(self.onError, serializer);
+    sse_encode_u_32(self.errorContainer, serializer);
+    sse_encode_u_32(self.onErrorContainer, serializer);
+    sse_encode_u_32(self.surface, serializer);
+    sse_encode_u_32(self.onSurface, serializer);
+    sse_encode_u_32(self.surfaceDim, serializer);
+    sse_encode_u_32(self.surfaceBright, serializer);
+    sse_encode_u_32(self.surfaceContainerLowest, serializer);
+    sse_encode_u_32(self.surfaceContainerLow, serializer);
+    sse_encode_u_32(self.surfaceContainer, serializer);
+    sse_encode_u_32(self.surfaceContainerHigh, serializer);
+    sse_encode_u_32(self.surfaceContainerHighest, serializer);
+    sse_encode_u_32(self.onSurfaceVariant, serializer);
+    sse_encode_u_32(self.outline, serializer);
+    sse_encode_u_32(self.outlineVariant, serializer);
+    sse_encode_u_32(self.shadow, serializer);
+    sse_encode_u_32(self.scrim, serializer);
+    sse_encode_u_32(self.inverseSurface, serializer);
+    sse_encode_u_32(self.onInverseSurface, serializer);
+    sse_encode_u_32(self.inversePrimary, serializer);
+    sse_encode_u_32(self.surfaceTint, serializer);
+  }
+
+  @protected
   void sse_encode_server_description(
     ServerDescription self,
     SseSerializer serializer,
@@ -8569,6 +9050,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_i_32(1, serializer);
         sse_encode_box_autoadd_shell_store_error(failure, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_swatch(Swatch self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.value, serializer);
+    sse_encode_fill(self.light, serializer);
+    sse_encode_fill(self.dark, serializer);
+  }
+
+  @protected
+  void sse_encode_theme_colours(ThemeColours self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_scheme_colours(self.light, serializer);
+    sse_encode_scheme_colours(self.dark, serializer);
+    sse_encode_list_swatch(self.palette, serializer);
   }
 
   @protected

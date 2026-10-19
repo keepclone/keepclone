@@ -17,6 +17,12 @@ part 'api.freezed.dart';
 /// The core's own version, for a shell to show and a log to name.
 Future<String> version() => RustLib.instance.api.crateApiVersion();
 
+/// The app's colours: the two schemes the shell builds its theme from,
+/// and the palette the colour sheet offers ([`keepclone_core::theme`]).
+/// Pure, so it needs the library loaded and no started core, and it
+/// cannot fail; a shell reads it once, before its first frame.
+Future<ThemeColours> theme() => RustLib.instance.api.crateApiTheme();
+
 /// How many characters, in Unicode scalar values, a return on `line`
 /// removes while the note's checkboxes are hidden: the whole line where
 /// a return there ends a list, 0 on any other line

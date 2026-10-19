@@ -24,6 +24,7 @@ mod api;
 /// what crosses, and it is free of the `cfg` that keeps the account
 /// native.
 pub mod application;
+mod colour;
 mod crypto;
 mod device;
 mod enrolment;
@@ -119,6 +120,13 @@ pub use ports::{
     SecureStoreError,
 };
 
+/// The app's colours, the same on every platform (ADR-0033, P001): the
+/// two schemes a shell builds its theme from and the palette a note's
+/// colour is picked from, and what a note's stored colour paints. Both
+/// are pure. A shell reads `theme` before its first frame, with no
+/// started core; it never needs `note_colour`, whose answer every card
+/// and note already carries.
+pub use colour::{note_colour, theme};
 /// The rules a picture is held to, which stay in Rust wherever the
 /// shell's decoder measured it: the two caps, and what the leading bytes
 /// say a picture is.

@@ -1,0 +1,232 @@
+{
+  "dark": {
+    "error": 16757931,
+    "errorContainer": 9633802,
+    "inversePrimary": 7821835,
+    "inverseSurface": 15458772,
+    "onError": 6881285,
+    "onErrorContainer": 16767702,
+    "onInverseSurface": 3485735,
+    "onPrimary": 4140544,
+    "onPrimaryContainer": 16768926,
+    "onPrimaryFixed": 2497024,
+    "onPrimaryFixedVariant": 5980928,
+    "onSecondary": 3813141,
+    "onSecondaryContainer": 16113851,
+    "onSecondaryFixed": 2365956,
+    "onSecondaryFixedVariant": 5391658,
+    "onSurface": 15458772,
+    "onSurfaceVariant": 13682100,
+    "onTertiary": 1914396,
+    "onTertiaryContainer": 13429700,
+    "onTertiaryFixed": 467209,
+    "onTertiaryFixedVariant": 3362097,
+    "outline": 10063744,
+    "outlineVariant": 5064249,
+    "primary": 15319404,
+    "primaryContainer": 5980928,
+    "primaryFixed": 16768926,
+    "primaryFixedDim": 15319404,
+    "scrim": 0,
+    "secondary": 14206112,
+    "secondaryContainer": 5391658,
+    "secondaryFixed": 16113851,
+    "secondaryFixedDim": 14206112,
+    "shadow": 0,
+    "surface": 1512203,
+    "surfaceBright": 4077615,
+    "surfaceContainer": 2301719,
+    "surfaceContainerHigh": 3025185,
+    "surfaceContainerHighest": 3748907,
+    "surfaceContainerLow": 2038547,
+    "surfaceContainerLowest": 1117703,
+    "surfaceDim": 1512203,
+    "surfaceTint": 15319404,
+    "tertiary": 11587498,
+    "tertiaryContainer": 3362097,
+    "tertiaryFixed": 13429700,
+    "tertiaryFixedDim": 11587498
+  },
+  "light": {
+    "error": 12196378,
+    "errorContainer": 16767702,
+    "inversePrimary": 15319404,
+    "inverseSurface": 3485735,
+    "onError": 16777215,
+    "onErrorContainer": 9633802,
+    "onInverseSurface": 16379874,
+    "onPrimary": 16777215,
+    "onPrimaryContainer": 5980928,
+    "onPrimaryFixed": 2497024,
+    "onPrimaryFixedVariant": 5980928,
+    "onSecondary": 16777215,
+    "onSecondaryContainer": 5391658,
+    "onSecondaryFixed": 2365956,
+    "onSecondaryFixedVariant": 5391658,
+    "onSurface": 2038547,
+    "onSurfaceVariant": 5064249,
+    "onTertiary": 16777215,
+    "onTertiaryContainer": 3362097,
+    "onTertiaryFixed": 467209,
+    "onTertiaryFixedVariant": 3362097,
+    "outline": 8353383,
+    "outlineVariant": 13682100,
+    "primary": 7821835,
+    "primaryContainer": 16768926,
+    "primaryFixed": 16768926,
+    "primaryFixedDim": 15319404,
+    "scrim": 0,
+    "secondary": 7036223,
+    "secondaryContainer": 16113851,
+    "secondaryFixed": 16113851,
+    "secondaryFixedDim": 14206112,
+    "shadow": 0,
+    "surface": 16775410,
+    "surfaceBright": 16775410,
+    "surfaceContainer": 16182495,
+    "surfaceContainerHigh": 15853529,
+    "surfaceContainerHighest": 15458772,
+    "surfaceContainerLow": 16577253,
+    "surfaceContainerLowest": 16777215,
+    "surfaceDim": 14866892,
+    "surfaceTint": 7821835,
+    "tertiary": 4875591,
+    "tertiaryContainer": 13429700,
+    "tertiaryFixed": 13429700,
+    "tertiaryFixedDim": 11587498
+  },
+  "palette": [
+    {
+      "dark": {
+        "control": 8332602,
+        "surface": 7804718
+      },
+      "light": {
+        "control": 15443358,
+        "surface": 16428968
+      },
+      "name": "Coral",
+      "value": "#FAAFA8"
+    },
+    {
+      "dark": {
+        "control": 7485476,
+        "surface": 6892311
+      },
+      "light": {
+        "control": 14980719,
+        "surface": 15966070
+      },
+      "name": "Peach",
+      "value": "#F39F76"
+    },
+    {
+      "dark": {
+        "control": 8672530,
+        "surface": 8145411
+      },
+      "light": {
+        "control": 15722924,
+        "surface": 16775352
+      },
+      "name": "Sand",
+      "value": "#FFF8B8"
+    },
+    {
+      "dark": {
+        "control": 3430214,
+        "surface": 2510139
+      },
+      "light": {
+        "control": 13952966,
+        "surface": 14874323
+      },
+      "name": "Mint",
+      "value": "#E2F6D3"
+    },
+    {
+      "dark": {
+        "control": 1862501,
+        "surface": 811613
+      },
+      "light": {
+        "control": 11194310,
+        "surface": 11853267
+      },
+      "name": "Sage",
+      "value": "#B4DDD3"
+    },
+    {
+      "dark": {
+        "control": 3370110,
+        "surface": 2450295
+      },
+      "light": {
+        "control": 13096670,
+        "surface": 13952237
+      },
+      "name": "Fog",
+      "value": "#D4E4ED"
+    },
+    {
+      "dark": {
+        "control": 3558750,
+        "surface": 2638421
+      },
+      "light": {
+        "control": 10797262,
+        "surface": 11455708
+      },
+      "name": "Storm",
+      "value": "#AECCDC"
+    },
+    {
+      "dark": {
+        "control": 5389155,
+        "surface": 4664923
+      },
+      "light": {
+        "control": 13022413,
+        "surface": 13877211
+      },
+      "name": "Dusk",
+      "value": "#D3BFDB"
+    },
+    {
+      "dark": {
+        "control": 7685464,
+        "surface": 7092559
+      },
+      "light": {
+        "control": 15193295,
+        "surface": 16179933
+      },
+      "name": "Blossom",
+      "value": "#F6E2DD"
+    },
+    {
+      "dark": {
+        "control": 5656389,
+        "surface": 4932666
+      },
+      "light": {
+        "control": 14407110,
+        "surface": 15328212
+      },
+      "name": "Clay",
+      "value": "#E9E3D4"
+    },
+    {
+      "dark": {
+        "control": 3223859,
+        "surface": 2303015
+      },
+      "light": {
+        "control": 14737633,
+        "surface": 15724529
+      },
+      "name": "Chalk",
+      "value": "#EFEFF1"
+    }
+  ]
+}

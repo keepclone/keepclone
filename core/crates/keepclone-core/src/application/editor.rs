@@ -50,6 +50,7 @@ use super::{Application, refusal};
 use crate::account::{
     AccountError, AttachmentStanding, NoteHistory, NoteOperation,
 };
+use crate::colour::note_colour;
 
 /// What the editor's commands hold between them.
 ///
@@ -1028,7 +1029,7 @@ fn note_of(note: &StoredNote, labels: Vec<String>, read: Read<'_>) -> Note {
         pinned: standing.pinned,
         archived: standing.archived,
         trashed_at: standing.trashed_at,
-        colour: note.colour.clone(),
+        colour: note_colour(note.colour.as_deref()),
         updated_at: note.updated_at,
         can_undo: history.can_undo,
         can_redo: history.can_redo,

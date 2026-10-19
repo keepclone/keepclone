@@ -45,7 +45,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1800284907;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1097354114;
 
 // Section: executor
 
@@ -613,6 +613,21 @@ let api_parallelism = <u32>::sse_decode(&mut deserializer);deserializer.end(); m
                     })())
                 } })
 }
+fn wire__crate__api__theme_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec,_,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "theme", port: Some(port_), mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal }, move || {
+            let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end(); move |context|  {
+                    transform_result_sse::<_, ()>((move ||  {
+                         let output_ok = Ok::<_, ()>(crate::api::theme())?;   std::result::Result::Ok(output_ok)
+                    })())
+                } })
+}
 fn wire__crate__api__title_insertion_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -695,7 +710,8 @@ const _: fn() = || {
             Card.preview;
         let _: bool = Card.pinned;
         let _: bool = Card.archived;
-        let _: Option<String> = Card.colour;
+        let _: Option<keepclone_core::application::messages::NoteColour> =
+            Card.colour;
         let _: Vec<String> = Card.labels;
         let _: bool = Card.shows_checkboxes;
         let _: Vec<keepclone_core::application::messages::CardAttachment> =
@@ -913,6 +929,11 @@ let _: i64 = least;
 let _: i64 = most;
  } }
     {
+        let Fill = None::<keepclone_core::application::messages::Fill>.unwrap();
+        let _: u32 = Fill.surface;
+        let _: u32 = Fill.control;
+    }
+    {
         let HeldRow =
             None::<keepclone_core::application::messages::HeldRow>.unwrap();
         let _: String = HeldRow.record_id;
@@ -963,7 +984,8 @@ let _: i64 = most;
         let _: bool = Note.pinned;
         let _: bool = Note.archived;
         let _: Option<i64> = Note.trashed_at;
-        let _: Option<String> = Note.colour;
+        let _: Option<keepclone_core::application::messages::NoteColour> =
+            Note.colour;
         let _: Option<i64> = Note.updated_at;
         let _: bool = Note.can_undo;
         let _: bool = Note.can_redo;
@@ -998,6 +1020,25 @@ let _: i64 = most;
         }
         keepclone_core::application::messages::NoteAction::Trash => {}
         keepclone_core::application::messages::NoteAction::Restore => {}
+    }
+    match None::<keepclone_core::application::messages::NoteColour>.unwrap() {
+        keepclone_core::application::messages::NoteColour::Swatch {
+            index,
+            light,
+            dark,
+        } => {
+            let _: u32 = index;
+            let _: keepclone_core::application::messages::Fill = light;
+            let _: keepclone_core::application::messages::Fill = dark;
+        }
+        keepclone_core::application::messages::NoteColour::Shade {
+            light,
+            dark,
+        } => {
+            let _: keepclone_core::application::messages::Fill = light;
+            let _: keepclone_core::application::messages::Fill = dark;
+        }
+        keepclone_core::application::messages::NoteColour::Unreadable => {}
     }
     {
         let NoteRefusal =
@@ -1328,6 +1369,57 @@ let _: String = mime;
         let _: Option<i64> = Schedule.last_tried_at;
     }
     {
+        let SchemeColours =
+            None::<keepclone_core::application::messages::SchemeColours>
+                .unwrap();
+        let _: u32 = SchemeColours.primary;
+        let _: u32 = SchemeColours.on_primary;
+        let _: u32 = SchemeColours.primary_container;
+        let _: u32 = SchemeColours.on_primary_container;
+        let _: u32 = SchemeColours.primary_fixed;
+        let _: u32 = SchemeColours.primary_fixed_dim;
+        let _: u32 = SchemeColours.on_primary_fixed;
+        let _: u32 = SchemeColours.on_primary_fixed_variant;
+        let _: u32 = SchemeColours.secondary;
+        let _: u32 = SchemeColours.on_secondary;
+        let _: u32 = SchemeColours.secondary_container;
+        let _: u32 = SchemeColours.on_secondary_container;
+        let _: u32 = SchemeColours.secondary_fixed;
+        let _: u32 = SchemeColours.secondary_fixed_dim;
+        let _: u32 = SchemeColours.on_secondary_fixed;
+        let _: u32 = SchemeColours.on_secondary_fixed_variant;
+        let _: u32 = SchemeColours.tertiary;
+        let _: u32 = SchemeColours.on_tertiary;
+        let _: u32 = SchemeColours.tertiary_container;
+        let _: u32 = SchemeColours.on_tertiary_container;
+        let _: u32 = SchemeColours.tertiary_fixed;
+        let _: u32 = SchemeColours.tertiary_fixed_dim;
+        let _: u32 = SchemeColours.on_tertiary_fixed;
+        let _: u32 = SchemeColours.on_tertiary_fixed_variant;
+        let _: u32 = SchemeColours.error;
+        let _: u32 = SchemeColours.on_error;
+        let _: u32 = SchemeColours.error_container;
+        let _: u32 = SchemeColours.on_error_container;
+        let _: u32 = SchemeColours.surface;
+        let _: u32 = SchemeColours.on_surface;
+        let _: u32 = SchemeColours.surface_dim;
+        let _: u32 = SchemeColours.surface_bright;
+        let _: u32 = SchemeColours.surface_container_lowest;
+        let _: u32 = SchemeColours.surface_container_low;
+        let _: u32 = SchemeColours.surface_container;
+        let _: u32 = SchemeColours.surface_container_high;
+        let _: u32 = SchemeColours.surface_container_highest;
+        let _: u32 = SchemeColours.on_surface_variant;
+        let _: u32 = SchemeColours.outline;
+        let _: u32 = SchemeColours.outline_variant;
+        let _: u32 = SchemeColours.shadow;
+        let _: u32 = SchemeColours.scrim;
+        let _: u32 = SchemeColours.inverse_surface;
+        let _: u32 = SchemeColours.on_inverse_surface;
+        let _: u32 = SchemeColours.inverse_primary;
+        let _: u32 = SchemeColours.surface_tint;
+    }
+    {
         let ServerDescription =
             None::<keepclone_core::application::messages::ServerDescription>
                 .unwrap();
@@ -1391,6 +1483,25 @@ let _: String = mime;
         let _: Option<i64> = Status.last_stall_at;
         let _: Vec<String> = Status.notes_with_pictures_not_stored;
         let _: Vec<String> = Status.trashed_notes_with_pictures_not_stored;
+    }
+    {
+        let Swatch =
+            None::<keepclone_core::application::messages::Swatch>.unwrap();
+        let _: String = Swatch.name;
+        let _: String = Swatch.value;
+        let _: keepclone_core::application::messages::Fill = Swatch.light;
+        let _: keepclone_core::application::messages::Fill = Swatch.dark;
+    }
+    {
+        let ThemeColours =
+            None::<keepclone_core::application::messages::ThemeColours>
+                .unwrap();
+        let _: keepclone_core::application::messages::SchemeColours =
+            ThemeColours.light;
+        let _: keepclone_core::application::messages::SchemeColours =
+            ThemeColours.dark;
+        let _: Vec<keepclone_core::application::messages::Swatch> =
+            ThemeColours.palette;
     }
     {
         let Transfer =
@@ -1868,7 +1979,9 @@ impl SseDecode for keepclone_core::application::messages::Card {
             );
         let mut var_pinned = <bool>::sse_decode(deserializer);
         let mut var_archived = <bool>::sse_decode(deserializer);
-        let mut var_colour = <Option<String>>::sse_decode(deserializer);
+        let mut var_colour = <Option<
+            keepclone_core::application::messages::NoteColour,
+        >>::sse_decode(deserializer);
         let mut var_labels = <Vec<String>>::sse_decode(deserializer);
         let mut var_showsCheckboxes = <bool>::sse_decode(deserializer);
         let mut var_attachments = <Vec<
@@ -2915,6 +3028,20 @@ impl SseDecode for keepclone_core::application::messages::Failure {
     }
 }
 
+impl SseDecode for keepclone_core::application::messages::Fill {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut var_surface = <u32>::sse_decode(deserializer);
+        let mut var_control = <u32>::sse_decode(deserializer);
+        return keepclone_core::application::messages::Fill {
+            surface: var_surface,
+            control: var_control,
+        };
+    }
+}
+
 impl SseDecode for keepclone_core::application::messages::Heading {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(
@@ -3427,6 +3554,24 @@ impl SseDecode for Vec<keepclone_core::application::messages::Span> {
     }
 }
 
+impl SseDecode for Vec<keepclone_core::application::messages::Swatch> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(
+                <keepclone_core::application::messages::Swatch>::sse_decode(
+                    deserializer,
+                ),
+            );
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<keepclone_core::application::messages::UploadOrder> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(
@@ -3527,7 +3672,9 @@ impl SseDecode for keepclone_core::application::messages::Note {
         let mut var_pinned = <bool>::sse_decode(deserializer);
         let mut var_archived = <bool>::sse_decode(deserializer);
         let mut var_trashedAt = <Option<i64>>::sse_decode(deserializer);
-        let mut var_colour = <Option<String>>::sse_decode(deserializer);
+        let mut var_colour = <Option<
+            keepclone_core::application::messages::NoteColour,
+        >>::sse_decode(deserializer);
         let mut var_updatedAt = <Option<i64>>::sse_decode(deserializer);
         let mut var_canUndo = <bool>::sse_decode(deserializer);
         let mut var_canRedo = <bool>::sse_decode(deserializer);
@@ -3587,6 +3734,46 @@ impl SseDecode for keepclone_core::application::messages::NoteAction {
             }
             6 => {
                 return keepclone_core::application::messages::NoteAction::Restore;
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
+impl SseDecode for keepclone_core::application::messages::NoteColour {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut tag_ = <i32>::sse_decode(deserializer);
+        match tag_ {
+            0 => {
+                let mut var_index = <u32>::sse_decode(deserializer);
+                let mut var_light =
+                    <keepclone_core::application::messages::Fill>::sse_decode(
+                        deserializer,
+                    );
+                let mut var_dark =
+                    <keepclone_core::application::messages::Fill>::sse_decode(
+                        deserializer,
+                    );
+                return keepclone_core::application::messages::NoteColour::Swatch{index: var_index, light: var_light, dark: var_dark};
+            }
+            1 => {
+                let mut var_light =
+                    <keepclone_core::application::messages::Fill>::sse_decode(
+                        deserializer,
+                    );
+                let mut var_dark =
+                    <keepclone_core::application::messages::Fill>::sse_decode(
+                        deserializer,
+                    );
+                return keepclone_core::application::messages::NoteColour::Shade{light: var_light, dark: var_dark};
+            }
+            2 => {
+                return keepclone_core::application::messages::NoteColour::Unreadable;
             }
             _ => {
                 unimplemented!("");
@@ -3890,6 +4077,23 @@ impl SseDecode
     ) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<keepclone_core::application::messages::NoAccountCause>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<keepclone_core::application::messages::NoteColour> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(
+                <keepclone_core::application::messages::NoteColour>::sse_decode(
+                    deserializer,
+                ),
+            );
         } else {
             return None;
         }
@@ -4502,6 +4706,108 @@ impl SseDecode for keepclone_core::application::messages::Schedule {
     }
 }
 
+impl SseDecode for keepclone_core::application::messages::SchemeColours {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut var_primary = <u32>::sse_decode(deserializer);
+        let mut var_onPrimary = <u32>::sse_decode(deserializer);
+        let mut var_primaryContainer = <u32>::sse_decode(deserializer);
+        let mut var_onPrimaryContainer = <u32>::sse_decode(deserializer);
+        let mut var_primaryFixed = <u32>::sse_decode(deserializer);
+        let mut var_primaryFixedDim = <u32>::sse_decode(deserializer);
+        let mut var_onPrimaryFixed = <u32>::sse_decode(deserializer);
+        let mut var_onPrimaryFixedVariant = <u32>::sse_decode(deserializer);
+        let mut var_secondary = <u32>::sse_decode(deserializer);
+        let mut var_onSecondary = <u32>::sse_decode(deserializer);
+        let mut var_secondaryContainer = <u32>::sse_decode(deserializer);
+        let mut var_onSecondaryContainer = <u32>::sse_decode(deserializer);
+        let mut var_secondaryFixed = <u32>::sse_decode(deserializer);
+        let mut var_secondaryFixedDim = <u32>::sse_decode(deserializer);
+        let mut var_onSecondaryFixed = <u32>::sse_decode(deserializer);
+        let mut var_onSecondaryFixedVariant = <u32>::sse_decode(deserializer);
+        let mut var_tertiary = <u32>::sse_decode(deserializer);
+        let mut var_onTertiary = <u32>::sse_decode(deserializer);
+        let mut var_tertiaryContainer = <u32>::sse_decode(deserializer);
+        let mut var_onTertiaryContainer = <u32>::sse_decode(deserializer);
+        let mut var_tertiaryFixed = <u32>::sse_decode(deserializer);
+        let mut var_tertiaryFixedDim = <u32>::sse_decode(deserializer);
+        let mut var_onTertiaryFixed = <u32>::sse_decode(deserializer);
+        let mut var_onTertiaryFixedVariant = <u32>::sse_decode(deserializer);
+        let mut var_error = <u32>::sse_decode(deserializer);
+        let mut var_onError = <u32>::sse_decode(deserializer);
+        let mut var_errorContainer = <u32>::sse_decode(deserializer);
+        let mut var_onErrorContainer = <u32>::sse_decode(deserializer);
+        let mut var_surface = <u32>::sse_decode(deserializer);
+        let mut var_onSurface = <u32>::sse_decode(deserializer);
+        let mut var_surfaceDim = <u32>::sse_decode(deserializer);
+        let mut var_surfaceBright = <u32>::sse_decode(deserializer);
+        let mut var_surfaceContainerLowest = <u32>::sse_decode(deserializer);
+        let mut var_surfaceContainerLow = <u32>::sse_decode(deserializer);
+        let mut var_surfaceContainer = <u32>::sse_decode(deserializer);
+        let mut var_surfaceContainerHigh = <u32>::sse_decode(deserializer);
+        let mut var_surfaceContainerHighest = <u32>::sse_decode(deserializer);
+        let mut var_onSurfaceVariant = <u32>::sse_decode(deserializer);
+        let mut var_outline = <u32>::sse_decode(deserializer);
+        let mut var_outlineVariant = <u32>::sse_decode(deserializer);
+        let mut var_shadow = <u32>::sse_decode(deserializer);
+        let mut var_scrim = <u32>::sse_decode(deserializer);
+        let mut var_inverseSurface = <u32>::sse_decode(deserializer);
+        let mut var_onInverseSurface = <u32>::sse_decode(deserializer);
+        let mut var_inversePrimary = <u32>::sse_decode(deserializer);
+        let mut var_surfaceTint = <u32>::sse_decode(deserializer);
+        return keepclone_core::application::messages::SchemeColours {
+            primary: var_primary,
+            on_primary: var_onPrimary,
+            primary_container: var_primaryContainer,
+            on_primary_container: var_onPrimaryContainer,
+            primary_fixed: var_primaryFixed,
+            primary_fixed_dim: var_primaryFixedDim,
+            on_primary_fixed: var_onPrimaryFixed,
+            on_primary_fixed_variant: var_onPrimaryFixedVariant,
+            secondary: var_secondary,
+            on_secondary: var_onSecondary,
+            secondary_container: var_secondaryContainer,
+            on_secondary_container: var_onSecondaryContainer,
+            secondary_fixed: var_secondaryFixed,
+            secondary_fixed_dim: var_secondaryFixedDim,
+            on_secondary_fixed: var_onSecondaryFixed,
+            on_secondary_fixed_variant: var_onSecondaryFixedVariant,
+            tertiary: var_tertiary,
+            on_tertiary: var_onTertiary,
+            tertiary_container: var_tertiaryContainer,
+            on_tertiary_container: var_onTertiaryContainer,
+            tertiary_fixed: var_tertiaryFixed,
+            tertiary_fixed_dim: var_tertiaryFixedDim,
+            on_tertiary_fixed: var_onTertiaryFixed,
+            on_tertiary_fixed_variant: var_onTertiaryFixedVariant,
+            error: var_error,
+            on_error: var_onError,
+            error_container: var_errorContainer,
+            on_error_container: var_onErrorContainer,
+            surface: var_surface,
+            on_surface: var_onSurface,
+            surface_dim: var_surfaceDim,
+            surface_bright: var_surfaceBright,
+            surface_container_lowest: var_surfaceContainerLowest,
+            surface_container_low: var_surfaceContainerLow,
+            surface_container: var_surfaceContainer,
+            surface_container_high: var_surfaceContainerHigh,
+            surface_container_highest: var_surfaceContainerHighest,
+            on_surface_variant: var_onSurfaceVariant,
+            outline: var_outline,
+            outline_variant: var_outlineVariant,
+            shadow: var_shadow,
+            scrim: var_scrim,
+            inverse_surface: var_inverseSurface,
+            on_inverse_surface: var_onInverseSurface,
+            inverse_primary: var_inversePrimary,
+            surface_tint: var_surfaceTint,
+        };
+    }
+}
+
 impl SseDecode for keepclone_core::application::messages::ServerDescription {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(
@@ -4730,6 +5036,54 @@ impl SseDecode for crate::api::StoreWrite {
                 unimplemented!("");
             }
         }
+    }
+}
+
+impl SseDecode for keepclone_core::application::messages::Swatch {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_value = <String>::sse_decode(deserializer);
+        let mut var_light =
+            <keepclone_core::application::messages::Fill>::sse_decode(
+                deserializer,
+            );
+        let mut var_dark =
+            <keepclone_core::application::messages::Fill>::sse_decode(
+                deserializer,
+            );
+        return keepclone_core::application::messages::Swatch {
+            name: var_name,
+            value: var_value,
+            light: var_light,
+            dark: var_dark,
+        };
+    }
+}
+
+impl SseDecode for keepclone_core::application::messages::ThemeColours {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(
+        deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer,
+    ) -> Self {
+        let mut var_light =
+            <keepclone_core::application::messages::SchemeColours>::sse_decode(
+                deserializer,
+            );
+        let mut var_dark =
+            <keepclone_core::application::messages::SchemeColours>::sse_decode(
+                deserializer,
+            );
+        let mut var_palette = <Vec<
+            keepclone_core::application::messages::Swatch,
+        >>::sse_decode(deserializer);
+        return keepclone_core::application::messages::ThemeColours {
+            light: var_light,
+            dark: var_dark,
+            palette: var_palette,
+        };
     }
 }
 
@@ -4986,8 +5340,9 @@ fn pde_ffi_dispatcher_primary_impl(
 30 => wire__crate__api__start_impl(port, ptr, rust_vec_len, data_len),
 31 => wire__crate__api__start_over_impl(port, ptr, rust_vec_len, data_len),
 32 => wire__crate__api__stretch_passphrase_impl(port, ptr, rust_vec_len, data_len),
-34 => wire__crate__api__unlock_impl(port, ptr, rust_vec_len, data_len),
-35 => wire__crate__api__version_impl(port, ptr, rust_vec_len, data_len),
+33 => wire__crate__api__theme_impl(port, ptr, rust_vec_len, data_len),
+35 => wire__crate__api__unlock_impl(port, ptr, rust_vec_len, data_len),
+36 => wire__crate__api__version_impl(port, ptr, rust_vec_len, data_len),
                         _ => unreachable!(),
                     }
 }
@@ -5005,7 +5360,7 @@ fn pde_ffi_dispatcher_sync_impl(
             rust_vec_len,
             data_len,
         ),
-        33 => {
+        34 => {
             wire__crate__api__title_insertion_impl(ptr, rust_vec_len, data_len)
         }
         _ => unreachable!(),
@@ -6205,6 +6560,33 @@ impl
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart
+    for FrbWrapper<keepclone_core::application::messages::Fill>
+{
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.0.surface.into_into_dart().into_dart(),
+            self.0.control.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<keepclone_core::application::messages::Fill>
+{
+}
+impl
+    flutter_rust_bridge::IntoIntoDart<
+        FrbWrapper<keepclone_core::application::messages::Fill>,
+    > for keepclone_core::application::messages::Fill
+{
+    fn into_into_dart(
+        self,
+    ) -> FrbWrapper<keepclone_core::application::messages::Fill> {
+        self.into()
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart
     for FrbWrapper<keepclone_core::application::messages::Heading>
 {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
@@ -6679,6 +7061,56 @@ impl
     fn into_into_dart(
         self,
     ) -> FrbWrapper<keepclone_core::application::messages::NoteAction> {
+        self.into()
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart
+    for FrbWrapper<keepclone_core::application::messages::NoteColour>
+{
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self.0 {
+            keepclone_core::application::messages::NoteColour::Swatch {
+                index,
+                light,
+                dark,
+            } => [
+                0.into_dart(),
+                index.into_into_dart().into_dart(),
+                light.into_into_dart().into_dart(),
+                dark.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
+            keepclone_core::application::messages::NoteColour::Shade {
+                light,
+                dark,
+            } => [
+                1.into_dart(),
+                light.into_into_dart().into_dart(),
+                dark.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
+            keepclone_core::application::messages::NoteColour::Unreadable => {
+                [2.into_dart()].into_dart()
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<keepclone_core::application::messages::NoteColour>
+{
+}
+impl
+    flutter_rust_bridge::IntoIntoDart<
+        FrbWrapper<keepclone_core::application::messages::NoteColour>,
+    > for keepclone_core::application::messages::NoteColour
+{
+    fn into_into_dart(
+        self,
+    ) -> FrbWrapper<keepclone_core::application::messages::NoteColour> {
         self.into()
     }
 }
@@ -7563,6 +7995,86 @@ impl
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart
+    for FrbWrapper<keepclone_core::application::messages::SchemeColours>
+{
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.0.primary.into_into_dart().into_dart(),
+            self.0.on_primary.into_into_dart().into_dart(),
+            self.0.primary_container.into_into_dart().into_dart(),
+            self.0.on_primary_container.into_into_dart().into_dart(),
+            self.0.primary_fixed.into_into_dart().into_dart(),
+            self.0.primary_fixed_dim.into_into_dart().into_dart(),
+            self.0.on_primary_fixed.into_into_dart().into_dart(),
+            self.0.on_primary_fixed_variant.into_into_dart().into_dart(),
+            self.0.secondary.into_into_dart().into_dart(),
+            self.0.on_secondary.into_into_dart().into_dart(),
+            self.0.secondary_container.into_into_dart().into_dart(),
+            self.0.on_secondary_container.into_into_dart().into_dart(),
+            self.0.secondary_fixed.into_into_dart().into_dart(),
+            self.0.secondary_fixed_dim.into_into_dart().into_dart(),
+            self.0.on_secondary_fixed.into_into_dart().into_dart(),
+            self.0
+                .on_secondary_fixed_variant
+                .into_into_dart()
+                .into_dart(),
+            self.0.tertiary.into_into_dart().into_dart(),
+            self.0.on_tertiary.into_into_dart().into_dart(),
+            self.0.tertiary_container.into_into_dart().into_dart(),
+            self.0.on_tertiary_container.into_into_dart().into_dart(),
+            self.0.tertiary_fixed.into_into_dart().into_dart(),
+            self.0.tertiary_fixed_dim.into_into_dart().into_dart(),
+            self.0.on_tertiary_fixed.into_into_dart().into_dart(),
+            self.0
+                .on_tertiary_fixed_variant
+                .into_into_dart()
+                .into_dart(),
+            self.0.error.into_into_dart().into_dart(),
+            self.0.on_error.into_into_dart().into_dart(),
+            self.0.error_container.into_into_dart().into_dart(),
+            self.0.on_error_container.into_into_dart().into_dart(),
+            self.0.surface.into_into_dart().into_dart(),
+            self.0.on_surface.into_into_dart().into_dart(),
+            self.0.surface_dim.into_into_dart().into_dart(),
+            self.0.surface_bright.into_into_dart().into_dart(),
+            self.0.surface_container_lowest.into_into_dart().into_dart(),
+            self.0.surface_container_low.into_into_dart().into_dart(),
+            self.0.surface_container.into_into_dart().into_dart(),
+            self.0.surface_container_high.into_into_dart().into_dart(),
+            self.0
+                .surface_container_highest
+                .into_into_dart()
+                .into_dart(),
+            self.0.on_surface_variant.into_into_dart().into_dart(),
+            self.0.outline.into_into_dart().into_dart(),
+            self.0.outline_variant.into_into_dart().into_dart(),
+            self.0.shadow.into_into_dart().into_dart(),
+            self.0.scrim.into_into_dart().into_dart(),
+            self.0.inverse_surface.into_into_dart().into_dart(),
+            self.0.on_inverse_surface.into_into_dart().into_dart(),
+            self.0.inverse_primary.into_into_dart().into_dart(),
+            self.0.surface_tint.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<keepclone_core::application::messages::SchemeColours>
+{
+}
+impl
+    flutter_rust_bridge::IntoIntoDart<
+        FrbWrapper<keepclone_core::application::messages::SchemeColours>,
+    > for keepclone_core::application::messages::SchemeColours
+{
+    fn into_into_dart(
+        self,
+    ) -> FrbWrapper<keepclone_core::application::messages::SchemeColours> {
+        self.into()
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart
     for FrbWrapper<keepclone_core::application::messages::ServerDescription>
 {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
@@ -7820,6 +8332,63 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::StoreWrite>
 {
     fn into_into_dart(self) -> crate::api::StoreWrite {
         self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart
+    for FrbWrapper<keepclone_core::application::messages::Swatch>
+{
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.0.name.into_into_dart().into_dart(),
+            self.0.value.into_into_dart().into_dart(),
+            self.0.light.into_into_dart().into_dart(),
+            self.0.dark.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<keepclone_core::application::messages::Swatch>
+{
+}
+impl
+    flutter_rust_bridge::IntoIntoDart<
+        FrbWrapper<keepclone_core::application::messages::Swatch>,
+    > for keepclone_core::application::messages::Swatch
+{
+    fn into_into_dart(
+        self,
+    ) -> FrbWrapper<keepclone_core::application::messages::Swatch> {
+        self.into()
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart
+    for FrbWrapper<keepclone_core::application::messages::ThemeColours>
+{
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.0.light.into_into_dart().into_dart(),
+            self.0.dark.into_into_dart().into_dart(),
+            self.0.palette.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for FrbWrapper<keepclone_core::application::messages::ThemeColours>
+{
+}
+impl
+    flutter_rust_bridge::IntoIntoDart<
+        FrbWrapper<keepclone_core::application::messages::ThemeColours>,
+    > for keepclone_core::application::messages::ThemeColours
+{
+    fn into_into_dart(
+        self,
+    ) -> FrbWrapper<keepclone_core::application::messages::ThemeColours> {
+        self.into()
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -8289,7 +8858,10 @@ impl SseEncode for keepclone_core::application::messages::Card {
         );
         <bool>::sse_encode(self.pinned, serializer);
         <bool>::sse_encode(self.archived, serializer);
-        <Option<String>>::sse_encode(self.colour, serializer);
+        <Option<keepclone_core::application::messages::NoteColour>>::sse_encode(
+            self.colour,
+            serializer,
+        );
         <Vec<String>>::sse_encode(self.labels, serializer);
         <bool>::sse_encode(self.shows_checkboxes, serializer);
         <Vec<keepclone_core::application::messages::CardAttachment>>::sse_encode(self.attachments, serializer);
@@ -8937,6 +9509,17 @@ keepclone_core::application::messages::Failure::OutOfRange{value,least,most} => 
     }
 }
 
+impl SseEncode for keepclone_core::application::messages::Fill {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <u32>::sse_encode(self.surface, serializer);
+        <u32>::sse_encode(self.control, serializer);
+    }
+}
+
 impl SseEncode for keepclone_core::application::messages::Heading {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(
@@ -9418,6 +10001,21 @@ impl SseEncode for Vec<keepclone_core::application::messages::Span> {
     }
 }
 
+impl SseEncode for Vec<keepclone_core::application::messages::Swatch> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <keepclone_core::application::messages::Swatch>::sse_encode(
+                item, serializer,
+            );
+        }
+    }
+}
+
 impl SseEncode for Vec<keepclone_core::application::messages::UploadOrder> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(
@@ -9530,7 +10128,10 @@ impl SseEncode for keepclone_core::application::messages::Note {
         <bool>::sse_encode(self.pinned, serializer);
         <bool>::sse_encode(self.archived, serializer);
         <Option<i64>>::sse_encode(self.trashed_at, serializer);
-        <Option<String>>::sse_encode(self.colour, serializer);
+        <Option<keepclone_core::application::messages::NoteColour>>::sse_encode(
+            self.colour,
+            serializer,
+        );
         <Option<i64>>::sse_encode(self.updated_at, serializer);
         <bool>::sse_encode(self.can_undo, serializer);
         <bool>::sse_encode(self.can_redo, serializer);
@@ -9560,6 +10161,49 @@ keepclone_core::application::messages::NoteAction::RemoveLabel{label_id} => { <i
 keepclone_core::application::messages::NoteAction::Trash => { <i32>::sse_encode(5, serializer);  }
 keepclone_core::application::messages::NoteAction::Restore => { <i32>::sse_encode(6, serializer);  }
  _ => { unimplemented!(""); }}
+    }
+}
+
+impl SseEncode for keepclone_core::application::messages::NoteColour {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        match self {
+            keepclone_core::application::messages::NoteColour::Swatch {
+                index,
+                light,
+                dark,
+            } => {
+                <i32>::sse_encode(0, serializer);
+                <u32>::sse_encode(index, serializer);
+                <keepclone_core::application::messages::Fill>::sse_encode(
+                    light, serializer,
+                );
+                <keepclone_core::application::messages::Fill>::sse_encode(
+                    dark, serializer,
+                );
+            }
+            keepclone_core::application::messages::NoteColour::Shade {
+                light,
+                dark,
+            } => {
+                <i32>::sse_encode(1, serializer);
+                <keepclone_core::application::messages::Fill>::sse_encode(
+                    light, serializer,
+                );
+                <keepclone_core::application::messages::Fill>::sse_encode(
+                    dark, serializer,
+                );
+            }
+            keepclone_core::application::messages::NoteColour::Unreadable => {
+                <i32>::sse_encode(2, serializer);
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
     }
 }
 
@@ -9798,6 +10442,21 @@ impl SseEncode
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <keepclone_core::application::messages::NoAccountCause>::sse_encode(
+                value, serializer,
+            );
+        }
+    }
+}
+
+impl SseEncode for Option<keepclone_core::application::messages::NoteColour> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <keepclone_core::application::messages::NoteColour>::sse_encode(
                 value, serializer,
             );
         }
@@ -10390,6 +11049,61 @@ impl SseEncode for keepclone_core::application::messages::Schedule {
     }
 }
 
+impl SseEncode for keepclone_core::application::messages::SchemeColours {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <u32>::sse_encode(self.primary, serializer);
+        <u32>::sse_encode(self.on_primary, serializer);
+        <u32>::sse_encode(self.primary_container, serializer);
+        <u32>::sse_encode(self.on_primary_container, serializer);
+        <u32>::sse_encode(self.primary_fixed, serializer);
+        <u32>::sse_encode(self.primary_fixed_dim, serializer);
+        <u32>::sse_encode(self.on_primary_fixed, serializer);
+        <u32>::sse_encode(self.on_primary_fixed_variant, serializer);
+        <u32>::sse_encode(self.secondary, serializer);
+        <u32>::sse_encode(self.on_secondary, serializer);
+        <u32>::sse_encode(self.secondary_container, serializer);
+        <u32>::sse_encode(self.on_secondary_container, serializer);
+        <u32>::sse_encode(self.secondary_fixed, serializer);
+        <u32>::sse_encode(self.secondary_fixed_dim, serializer);
+        <u32>::sse_encode(self.on_secondary_fixed, serializer);
+        <u32>::sse_encode(self.on_secondary_fixed_variant, serializer);
+        <u32>::sse_encode(self.tertiary, serializer);
+        <u32>::sse_encode(self.on_tertiary, serializer);
+        <u32>::sse_encode(self.tertiary_container, serializer);
+        <u32>::sse_encode(self.on_tertiary_container, serializer);
+        <u32>::sse_encode(self.tertiary_fixed, serializer);
+        <u32>::sse_encode(self.tertiary_fixed_dim, serializer);
+        <u32>::sse_encode(self.on_tertiary_fixed, serializer);
+        <u32>::sse_encode(self.on_tertiary_fixed_variant, serializer);
+        <u32>::sse_encode(self.error, serializer);
+        <u32>::sse_encode(self.on_error, serializer);
+        <u32>::sse_encode(self.error_container, serializer);
+        <u32>::sse_encode(self.on_error_container, serializer);
+        <u32>::sse_encode(self.surface, serializer);
+        <u32>::sse_encode(self.on_surface, serializer);
+        <u32>::sse_encode(self.surface_dim, serializer);
+        <u32>::sse_encode(self.surface_bright, serializer);
+        <u32>::sse_encode(self.surface_container_lowest, serializer);
+        <u32>::sse_encode(self.surface_container_low, serializer);
+        <u32>::sse_encode(self.surface_container, serializer);
+        <u32>::sse_encode(self.surface_container_high, serializer);
+        <u32>::sse_encode(self.surface_container_highest, serializer);
+        <u32>::sse_encode(self.on_surface_variant, serializer);
+        <u32>::sse_encode(self.outline, serializer);
+        <u32>::sse_encode(self.outline_variant, serializer);
+        <u32>::sse_encode(self.shadow, serializer);
+        <u32>::sse_encode(self.scrim, serializer);
+        <u32>::sse_encode(self.inverse_surface, serializer);
+        <u32>::sse_encode(self.on_inverse_surface, serializer);
+        <u32>::sse_encode(self.inverse_primary, serializer);
+        <u32>::sse_encode(self.surface_tint, serializer);
+    }
+}
+
 impl SseEncode for keepclone_core::application::messages::ServerDescription {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(
@@ -10574,6 +11288,42 @@ impl SseEncode for crate::api::StoreWrite {
                 unimplemented!("");
             }
         }
+    }
+}
+
+impl SseEncode for keepclone_core::application::messages::Swatch {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <String>::sse_encode(self.name, serializer);
+        <String>::sse_encode(self.value, serializer);
+        <keepclone_core::application::messages::Fill>::sse_encode(
+            self.light, serializer,
+        );
+        <keepclone_core::application::messages::Fill>::sse_encode(
+            self.dark, serializer,
+        );
+    }
+}
+
+impl SseEncode for keepclone_core::application::messages::ThemeColours {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(
+        self,
+        serializer: &mut flutter_rust_bridge::for_generated::SseSerializer,
+    ) {
+        <keepclone_core::application::messages::SchemeColours>::sse_encode(
+            self.light, serializer,
+        );
+        <keepclone_core::application::messages::SchemeColours>::sse_encode(
+            self.dark, serializer,
+        );
+        <Vec<keepclone_core::application::messages::Swatch>>::sse_encode(
+            self.palette,
+            serializer,
+        );
     }
 }
 

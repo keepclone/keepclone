@@ -10,7 +10,7 @@ use keepclone_core::application::{
     ChecklistRow, Command, CoreEvent, Failure, Heading, Mark, Note, Operation,
     Origin, Reply, Span, ViewFilter, ViewSort,
 };
-use keepclone_core::{Application, NoteOperation, SettingValue};
+use keepclone_core::{Application, NoteOperation, SettingValue, note_colour};
 use two_devices::{
     CADENCE, Device, PNG_HEADER, Shell, TwoDevices, attach, block_on,
     open_view, pass, send, send_as, sync_as, transfer,
@@ -547,7 +547,7 @@ fn the_note_answers_a_screen_everything_it_draws() {
     assert!(note.shows_checkboxes);
     assert!(note.pinned);
     assert!(!note.archived);
-    assert_eq!(note.colour.as_deref(), Some("#FFD54F"));
+    assert_eq!(note.colour, note_colour(Some("#FFD54F")));
     assert!(note.updated_at.is_some());
     assert!(note.can_undo);
     assert!(!note.can_redo);

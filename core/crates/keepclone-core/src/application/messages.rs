@@ -1473,9 +1473,10 @@ pub struct Card {
     /// these and `Archive` for the rest; where its Archive section starts
     /// is `Counted`'s `archived_count`, never a scan of this.
     pub archived: bool,
-    /// The card's surface as the note carries it, verbatim (ADR-0033);
-    /// a value a shell cannot read renders uncoloured.
-    pub colour: Option<String>,
+    /// What the card paints for the note's colour, worked out by the
+    /// core from the text the note stores; `None` is Default, which
+    /// paints the scheme's own (ADR-0033).
+    pub colour: Option<NoteColour>,
     /// The names of the labels the note carries, resolved through the
     /// alias chain and in the order the strip draws them. Names rather
     /// than a count, because a chip is measured by its name's width.
@@ -1492,6 +1493,131 @@ pub struct Card {
     /// copy's notice stands; `None` on every other note, and on every
     /// note on a device that holds no notice (ADR-0027).
     pub copy_notice: Option<CardCopyNotice>,
+}
+
+/// What a note's colour paints, in both brightnesses, worked out by the
+/// core from the text the note stores (ADR-0033). The stored text itself
+/// never crosses: a shell paints what this says and parses no hex.
+///
+/// Both brightnesses travel, because which one shows is the shell's —
+/// the theme mode a person picked, or the system's — and a flip must
+/// not wait on the core. **`on_surface` of a brightness's
+/// [`SchemeColours`] is the ink on every [`Fill`] of that brightness**:
+/// it clears 4.5:1 on every surface, on the control over each of Keep's
+/// eleven, and on the control over any other colour as the rule
+/// measures it, before it is rounded to the 8-bit `control` handed
+/// here; rounding can leave that one as low as 4.48:1.
+///
+/// Default is the absence of a colour, and is `None` where this is held,
+/// not a case of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(rename_all_fields = "camelCase")]
+pub enum NoteColour {
+    /// One of Keep's eleven, matched without regard to case: `index` is
+    /// its place in [`ThemeColours::palette`], and the fills are Keep's
+    /// own values with their controls.
+    Swatch { index: u32, light: Fill, dark: Fill },
+    /// Any other `#RRGGBB`: its own hue and saturation, moved in
+    /// lightness only as far as the control over it needs to read.
+    Shade { light: Fill, dark: Fill },
+    /// Text that is not `#RRGGBB`. It paints as Default does; the note
+    /// keeps the text, and a write from this device never replaces it on
+    /// its own.
+    Unreadable,
+}
+
+/// What a coloured note paints in one brightness, each as `0xRRGGBB`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Fill {
+    /// The note's own fill: a card, or the editor edge to edge.
+    pub surface: u32,
+    /// The fill of a control over the note — a pill, a round button, a
+    /// picture tile not drawn yet — one step from `surface` toward the
+    /// ink.
+    pub control: u32,
+}
+
+/// The app's colours, which are the same on every platform: the two
+/// schemes a shell builds its theme from, and the palette a note's
+/// colour is picked from. What [`crate::theme`] answers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemeColours {
+    pub light: SchemeColours,
+    pub dark: SchemeColours,
+    /// Keep's eleven, in Keep's order; Default is not one of them.
+    pub palette: Vec<Swatch>,
+}
+
+/// One of Keep's eleven, as the colour sheet offers it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Swatch {
+    /// What the colour is called, which is what a screen reader says.
+    pub name: String,
+    /// What a note given this colour stores, as `#RRGGBB`: Keep's light
+    /// value, which is the colour's identity in both brightnesses.
+    pub value: String,
+    pub light: Fill,
+    pub dark: Fill,
+}
+
+/// One brightness's colours, each as `0xRRGGBB`, named after the
+/// Material 3 roles a shell's theme takes them into, role for role.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SchemeColours {
+    pub primary: u32,
+    pub on_primary: u32,
+    pub primary_container: u32,
+    pub on_primary_container: u32,
+    pub primary_fixed: u32,
+    pub primary_fixed_dim: u32,
+    pub on_primary_fixed: u32,
+    pub on_primary_fixed_variant: u32,
+    pub secondary: u32,
+    pub on_secondary: u32,
+    pub secondary_container: u32,
+    pub on_secondary_container: u32,
+    pub secondary_fixed: u32,
+    pub secondary_fixed_dim: u32,
+    pub on_secondary_fixed: u32,
+    pub on_secondary_fixed_variant: u32,
+    pub tertiary: u32,
+    pub on_tertiary: u32,
+    pub tertiary_container: u32,
+    pub on_tertiary_container: u32,
+    pub tertiary_fixed: u32,
+    pub tertiary_fixed_dim: u32,
+    pub on_tertiary_fixed: u32,
+    pub on_tertiary_fixed_variant: u32,
+    pub error: u32,
+    pub on_error: u32,
+    pub error_container: u32,
+    pub on_error_container: u32,
+    /// The ground every screen, dialog and sheet is painted on.
+    pub surface: u32,
+    /// The ink: text and icons on `surface` and on every note colour.
+    pub on_surface: u32,
+    pub surface_dim: u32,
+    pub surface_bright: u32,
+    pub surface_container_lowest: u32,
+    pub surface_container_low: u32,
+    pub surface_container: u32,
+    pub surface_container_high: u32,
+    pub surface_container_highest: u32,
+    pub on_surface_variant: u32,
+    pub outline: u32,
+    /// The hairline an uncoloured note is outlined with.
+    pub outline_variant: u32,
+    pub shadow: u32,
+    pub scrim: u32,
+    pub inverse_surface: u32,
+    pub on_inverse_surface: u32,
+    pub inverse_primary: u32,
+    pub surface_tint: u32,
 }
 
 /// Which side of a kept copy a card is (ADR-0027). The mark follows the
@@ -2187,8 +2313,9 @@ pub struct Note {
     /// [`CoreEvent::NoteChanged`] like any pulled edit, and this is what
     /// the read after it says.
     pub trashed_at: Option<i64>,
-    /// The editor's surface as the note carries it, verbatim (ADR-0033).
-    pub colour: Option<String>,
+    /// What the editor paints for the note's colour, as [`Card::colour`]
+    /// says; `None` is Default.
+    pub colour: Option<NoteColour>,
     /// When the note was last edited, in Unix seconds, on whichever
     /// device: a pin, an archive, a colour, a label, a trash and a
     /// restore count, a move ([`Command::MoveNote`]) does not

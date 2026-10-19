@@ -13,11 +13,11 @@
 #[path = "support/two_devices.rs"]
 mod two_devices;
 
-use keepclone_core::Application;
 use keepclone_core::application::{
     Card, Command, CoreEvent, Failure, Operation, Reply, ViewFilter, ViewSort,
 };
 use keepclone_core::document_api::FieldWrite;
+use keepclone_core::{Application, note_colour};
 use keepclone_storage::rusqlite::{Connection, params};
 use two_devices::{
     CADENCE, DAY, PNG_HEADER, Shell, TemporaryDatabase, TwoDevices,
@@ -712,7 +712,7 @@ fn a_read_after_the_repair_answers_the_failed_view_whole() {
     }
     let shown = &broken.watched.views[0].cards;
     let coloured = shown.iter().find(|card| card.id == broken.notes[0]);
-    assert_eq!(coloured.unwrap().colour.as_deref(), Some("#fff475"));
+    assert_eq!(coloured.unwrap().colour, note_colour(Some("#fff475")));
     let pin = Command::SetPinned {
         note_id: broken.notes[4].clone(),
         pinned: true,

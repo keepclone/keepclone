@@ -21,7 +21,7 @@ use anyhow::Result;
 use flutter_rust_bridge::{DartFnFuture, frb};
 use keepclone_core::SecretString;
 use keepclone_core::application::messages::{
-    Command, CoreEvent, Reply, UploadMover,
+    Command, CoreEvent, Reply, ThemeColours, UploadMover,
 };
 
 use crate::actor::{self, EventSink};
@@ -31,6 +31,14 @@ use crate::secrets::DartStore;
 /// The core's own version, for a shell to show and a log to name.
 pub fn version() -> String {
     keepclone_core::version().to_owned()
+}
+
+/// The app's colours: the two schemes the shell builds its theme from,
+/// and the palette the colour sheet offers ([`keepclone_core::theme`]).
+/// Pure, so it needs the library loaded and no started core, and it
+/// cannot fail; a shell reads it once, before its first frame.
+pub fn theme() -> ThemeColours {
+    keepclone_core::theme()
 }
 
 /// How many characters, in Unicode scalar values, a return on `line`
