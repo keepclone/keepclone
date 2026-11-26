@@ -1,5 +1,6 @@
-# Local, machine-specific Claude Code settings
+# Local, machine-specific Claude Code settings and worktrees
 .claude/settings.local.json
+.claude/worktrees/
 
 .idea
 
