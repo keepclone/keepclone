@@ -123,3 +123,12 @@ suites and the two checks that need a running stack — has a row in
 [`doc/toolbox.md`](doc/toolbox.md) saying what it answers, who reaches
 for it, and how it is used day to day; the tools' own commands have a
 row in cairn's and roady's own `doc/toolbox.md`.
+
+## License
+
+Copyright (C) 2026 Robert Heim
+
+`AGPL-3.0-or-later`: free software under the GNU Affero General Public
+License as published by the Free Software Foundation, either version 3 of
+the License or (at your option) any later version. The full text is in
+[`LICENSE`](LICENSE).
